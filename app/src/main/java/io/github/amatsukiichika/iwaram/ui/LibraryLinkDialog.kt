@@ -112,8 +112,8 @@ internal fun ManualLinkDialog(
                     )
                     Text(
                         text = tr(
-                            "仅从本地库移除该条目，不删除视频文件；重新扫描可找回。",
-                            "Removes this entry from the local library only; the video file is kept and rescanning restores it."
+                            "仅移除库记录，视频文件保留，可重新扫描找回。",
+                            "Removes the library record only; the video file is kept and a rescan restores it."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -137,7 +137,7 @@ internal fun ManualLinkDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(tr("手动指定 iwara ID", "Set iwara ID manually")) },
+        title = { Text(tr("匹配 iwara ID", "Match iwara ID")) },
         text = {
             Column {
                 Text(

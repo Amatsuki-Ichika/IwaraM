@@ -791,7 +791,7 @@ class MainActivity : ComponentActivity() {
             when {
                 // 用新序号替换面板：面板本身不参与退场动画（isActionSheet 被排除），
                 // 保留旧序号会让新页面继承"已存在"身份、没有入场动画，看起来像原地跳变。
-                top is IwaraOverlay.VideoActions || top is IwaraOverlay.ImageActions ->
+                top is IwaraOverlay.VideoActions || top is IwaraOverlay.LocalVideoActions || top is IwaraOverlay.ImageActions ->
                     overlays[overlays.lastIndex] = OverlayEntry(nextOverlaySeq(), overlay)
                 // 连点两下同一个页面（结构相等即同一页）不重复压栈，否则会叠出两层一模一样的页面。
                 top == overlay -> Unit
@@ -1182,7 +1182,7 @@ class MainActivity : ComponentActivity() {
         val navActions = IwaraNavActions(
             playVideo = { item ->
                 val top = overlays.lastOrNull()?.overlay
-                if (top is IwaraOverlay.VideoActions || top is IwaraOverlay.ImageActions) popOverlay()
+                if (top is IwaraOverlay.VideoActions || top is IwaraOverlay.LocalVideoActions || top is IwaraOverlay.ImageActions) popOverlay()
                 prs.resolveAndPlay(item)
             },
             // 唯一入口：一律把账号对象里已有的 UUID 带进作者页。
@@ -1208,6 +1208,7 @@ class MainActivity : ComponentActivity() {
             openImage = { pushOverlay(IwaraOverlay.ImageViewer(it)) },
             openPost = { pushOverlay(IwaraOverlay.PostDetail(it)) },
             openVideoActions = { pushOverlay(IwaraOverlay.VideoActions(it)) },
+            openLocalVideoActions = { pushOverlay(IwaraOverlay.LocalVideoActions(it)) },
             openImageActions = { pushOverlay(IwaraOverlay.ImageActions(it)) },
             openFavorites = { pushOverlay(IwaraOverlay.Favorites) },
             openPlaylists = { pushOverlay(IwaraOverlay.Playlists) },
@@ -1218,7 +1219,7 @@ class MainActivity : ComponentActivity() {
             playLocalVideo = { video ->
                 // 作者页「视频」栏的本地条目：与本地库点卡片走完全同一条路径。
                 val top = overlays.lastOrNull()?.overlay
-                if (top is IwaraOverlay.VideoActions || top is IwaraOverlay.ImageActions) popOverlay()
+                if (top is IwaraOverlay.VideoActions || top is IwaraOverlay.LocalVideoActions || top is IwaraOverlay.ImageActions) popOverlay()
                 prs.currentVideo = video
                 prs.currentOnline = null
                 openPlayer()
@@ -1401,11 +1402,9 @@ class MainActivity : ComponentActivity() {
                                     )
                                 )
                             },
-                            // 本地库长按菜单的「检查文件完整性」（未匹配 iwaraId 的本地视频不启用）。
-                            onCheckIntegrity = { entity ->
-                                entity.iwaraId?.takeIf { it.isNotBlank() }?.let { id ->
-                                    integrityController.open(IntegrityCheckTarget(id, entity.title))
-                                }
+                            // 本地卡片长按 = 统一本地动作面板（匹配 / 检查完整性 / 移除 / 彻底删除）。
+                            onOpenLocalActions = { entity ->
+                                pushOverlay(IwaraOverlay.LocalVideoActions(entity))
                             }
                         )
                         HomeTab.VIDEO -> IwaraExploreScreen(
@@ -1569,6 +1568,12 @@ class MainActivity : ComponentActivity() {
             onCheckIntegrity = { item ->
                 item.id?.let { id ->
                     integrityController.open(IntegrityCheckTarget(id, item.title ?: tr("视频", "Video")))
+                }
+            },
+            // 本地动作面板里的「检查文件完整性」（未匹配 iwara ID 时该行置灰）。
+            onCheckLocalIntegrity = { entity ->
+                entity.iwaraId?.takeIf { it.isNotBlank() }?.let { id ->
+                    integrityController.open(IntegrityCheckTarget(id, entity.title))
                 }
             }
         )
@@ -1872,11 +1877,6 @@ class MainActivity : ComponentActivity() {
                 // 评论 tab 目标 id：在线 = 视频 id；本地 = 匹配到的 iwaraId；
                 // 都没有（纯本地未匹配）= null → tab 内占位提示，不发请求。
                 val commentTargetId = curOnline?.id ?: localIwaraId
-                // 顶部「更多」的目标：在线用现成 DTO；本地构造最小载荷（动作面板只用 id/title）。
-                // 纯本地且没有 iwaraId → null，不显示这枚圆钮（面板里的操作大半无处落地）。
-                val moreItem = curOnline
-                    ?: localIwaraId?.takeIf { it.isNotBlank() }
-                        ?.let { IwaraVideoItem(id = it, title = video.title) }
                 PlayerScreen(
                     video = video,
                     localSources = localSourceList,
@@ -1967,9 +1967,12 @@ class MainActivity : ComponentActivity() {
                         val item = curOnline ?: IwaraVideoItem(id = localIwaraId, title = video.title)
                         pushOverlay(IwaraOverlay.VideoActions(item, pickPlaylistDirectly = true))
                     },
-                    // 顶部「更多」= 视频动作面板（收藏 / 加入播放列表 / 下载 / 评论 / 作者主页）。
-                    onOpenMore = moreItem?.let { item ->
-                        { pushOverlay(IwaraOverlay.VideoActions(item)) }
+                    // 顶部「更多」= 本地文件管理（匹配 / 检查完整性 / 移除 / 彻底删除）。
+                    // 纯在线视频没有本地文件，不显示这枚圆钮；播放页已有的收藏/下载/评论/作者入口保持不变。
+                    onOpenMore = if (video.localUri.isNotBlank()) {
+                        { pushOverlay(IwaraOverlay.LocalVideoActions(video)) }
+                    } else {
+                        null
                     },
                     // 长按「已下载」= 检查本地文件完整性（只有本地匹配到 iwaraId 时启用）。
                     onCheckIntegrity = localIwaraId?.let { id ->

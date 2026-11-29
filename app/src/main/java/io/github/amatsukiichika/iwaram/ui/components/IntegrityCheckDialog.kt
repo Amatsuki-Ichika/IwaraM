@@ -109,7 +109,7 @@ private fun RunningContent() {
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             CheckStageRow(tr("核对文件大小", "Check file size"), CheckStage.Pending)
             CheckStageRow(
-                tr("检查 MP4 结构（moov / mdat / 字节和）", "Check MP4 structure (moov / mdat / byte sums)"),
+                tr("检查 MP4 结构", "Check MP4 structure"),
                 CheckStage.Pending
             )
             CheckStageRow(tr("完成", "Done"), CheckStage.Pending)

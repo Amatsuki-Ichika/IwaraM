@@ -757,7 +757,7 @@ class DownloadService : Service() {
         if (rootUri.isNullOrBlank()) {
             fail(
                 job, repo,
-                tr("尚未设置管理器根目录，请先在设置里选择文件夹", "No library folder is set. Choose one in Settings first"),
+                tr("请先在设置中选择本地库文件夹", "Choose a library folder in Settings first"),
                 messageCode = DownloadFailureCode.NO_LIBRARY_ROOT
             )
             return@withContext
@@ -1425,7 +1425,7 @@ class DownloadService : Service() {
             if (verdict is IntegrityVerdict.Broken) {
                 tr("$doneMessage：${job.title}", "$doneMessage: ${job.title}")
             } else {
-                tr("$doneMessage：${job.title}\n已加入管理器库", "$doneMessage: ${job.title}\nAdded to the library")
+                tr("$doneMessage：${job.title}\n已加入本地库", "$doneMessage: ${job.title}\nAdded to the library")
             }
         ))
         if (autoRedownload) requestRedownload(this, job.videoId)

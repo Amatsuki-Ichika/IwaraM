@@ -111,9 +111,9 @@ fun VideoActionsSheet(
                 )
                 ActionRow(
                     icon = Icons.Filled.Download,
-                    label = tr("下载到管理器", "Download to manager"),
+                    label = tr("下载", "Download"),
                     onClick = {
-                        feedback = tr("已加入下载队列，可在通知栏查看进度", "Added to the download queue — check progress in the notification")
+                        feedback = tr("已加入下载队列", "Added to the download queue")
                         cvm.downloadVideo(video) { err -> feedback = err }
                     }
                 )

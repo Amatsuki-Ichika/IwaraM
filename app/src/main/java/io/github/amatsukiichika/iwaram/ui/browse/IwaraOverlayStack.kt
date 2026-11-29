@@ -3,6 +3,7 @@ package io.github.amatsukiichika.iwaram.ui.browse
 import io.github.amatsukiichika.iwaram.data.IwaraImageItem
 import io.github.amatsukiichika.iwaram.data.IwaraPostItem
 import io.github.amatsukiichika.iwaram.data.IwaraVideoItem
+import io.github.amatsukiichika.iwaram.data.VideoEntity
 
 /* ---------- 覆盖层栈模型与纯逻辑（原 IwaraCommon.kt 覆盖层栈区块，按声明整体搬移） ---------- */
 /** 覆盖层栈中的条目：后进先出，逐层返回。 */
@@ -31,6 +32,8 @@ sealed interface IwaraOverlay {
     data class PostDetail(val post: IwaraPostItem) : IwaraOverlay
     /** [pickPlaylistDirectly]：播放页「收藏」按钮直达"加入播放列表"模式（网站"添加到"）。 */
     data class VideoActions(val video: IwaraVideoItem, val pickPlaylistDirectly: Boolean = false) : IwaraOverlay
+    /** 本地文件管理动作：匹配 / 检查完整性 / 移除 / 彻底删除。 */
+    data class LocalVideoActions(val video: VideoEntity) : IwaraOverlay
     data class ImageActions(val image: IwaraImageItem) : IwaraOverlay
     data object Favorites : IwaraOverlay
     data object Playlists : IwaraOverlay

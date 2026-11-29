@@ -3,6 +3,7 @@ package io.github.amatsukiichika.iwaram.ui.browse
 import io.github.amatsukiichika.iwaram.data.IwaraBrowseService
 import io.github.amatsukiichika.iwaram.data.IwaraImageItem
 import io.github.amatsukiichika.iwaram.data.IwaraVideoItem
+import io.github.amatsukiichika.iwaram.data.VideoEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -155,6 +156,27 @@ class IwaraAuthorPageTest {
     fun `overlay entry flags action sheets so they stay out of the page stack`() {
         assertTrue(OverlayEntry(1L, IwaraOverlay.VideoActions(IwaraVideoItem())).isActionSheet)
         assertTrue(OverlayEntry(2L, IwaraOverlay.ImageActions(IwaraImageItem())).isActionSheet)
-        assertTrue(!OverlayEntry(3L, IwaraOverlay.Profile("a")).isActionSheet)
+        assertTrue(OverlayEntry(3L, IwaraOverlay.LocalVideoActions(localVideo())).isActionSheet)
+        assertTrue(!OverlayEntry(4L, IwaraOverlay.Profile("a")).isActionSheet)
     }
+
+    private fun localVideo() = VideoEntity(
+        localUri = "file:///video.mp4",
+        fileName = "video.mp4",
+        iwaraId = null,
+        title = "video",
+        author = null,
+        authorId = null,
+        createdAt = null,
+        viewCount = null,
+        likeCount = null,
+        commentCount = null,
+        rating = null,
+        thumbnailUrl = null,
+        localThumbnailPath = null,
+        relPath = null,
+        tagsCsv = null,
+        metaFetched = false,
+        addedAt = 0L
+    )
 }

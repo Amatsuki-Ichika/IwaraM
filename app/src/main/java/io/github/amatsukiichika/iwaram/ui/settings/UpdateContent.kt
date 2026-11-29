@@ -126,11 +126,7 @@ fun UpdateContent(updateVm: UpdateViewModel, modifier: Modifier = Modifier) {
             }
         )
         AppEntryCard(
-            title = tr("更新通道", "Update channel"),
-            subtitle = tr(
-                "正式版更稳定；测试版会先收到预发布版本",
-                "Stable is safer; beta receives pre-release builds first"
-            )
+            title = tr("更新通道", "Update channel")
         ) {
             PillSelector(
                 segments = channelSegments(),
@@ -142,28 +138,13 @@ fun UpdateContent(updateVm: UpdateViewModel, modifier: Modifier = Modifier) {
             )
         }
         AppEntryCard(
-            title = tr("自动检查更新", "Check for updates automatically"),
-            subtitle = tr(
-                "启动时在后台静默检查，不打断使用",
-                "Checks silently in the background at launch"
-            ),
+            title = tr("启动时检查更新", "Check for updates at launch"),
             trailing = {
                 Switch(checked = autoCheck, onCheckedChange = updateVm::setAutoCheck)
             }
         )
         AppEntryCard(
-            title = tr("检查频率", "Check frequency"),
-            subtitle = if (autoCheck) {
-                tr(
-                    "距上次成功检查满一个周期后才会再次检查",
-                    "Checks again once a full period has passed since the last successful check"
-                )
-            } else {
-                tr(
-                    "自动检查已关闭（含禁用项），选一个频率即可重新开启",
-                    "Automatic checks are off; pick a frequency to turn them back on"
-                )
-            }
+            title = tr("检查频率", "Check frequency")
         ) {
             // 四个选项在窄屏放不下一行，用 FlowRow 允许换行（禁用自动检测是常规诉求）。
             FlowRow(
@@ -232,8 +213,8 @@ fun UpdateContent(updateVm: UpdateViewModel, modifier: Modifier = Modifier) {
             AppEntryCard(
                 title = tr("已忽略的版本", "Ignored version"),
                 subtitle = tr(
-                    "当前忽略 " + ignoredVersion + "，取消后重新提示",
-                    "Ignoring " + ignoredVersion + " until you stop ignoring it"
+                    "当前忽略 " + ignoredVersion,
+                    "Ignoring " + ignoredVersion
                 ),
                 trailing = {
                     TextButton(onClick = updateVm::clearIgnoredVersion) {

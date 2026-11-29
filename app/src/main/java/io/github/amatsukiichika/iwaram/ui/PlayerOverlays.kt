@@ -59,12 +59,12 @@ internal fun ResolveErrorOverlay(
         Text(
             text = when {
                 message.contains("privateVideo", true) || message.contains("私密") -> tr(
-                    "该视频已被作者设为私密，无法在线播放",
-                    "This video was made private by its author and cannot be streamed"
+                    "该视频为私密，无法在线播放",
+                    "This video is private and cannot be played online"
                 )
                 message.contains("embed", true) -> tr(
-                    "该视频是外嵌视频，暂不支持在线播放",
-                    "This is an embedded video and cannot be streamed here"
+                    "外嵌视频暂不支持在线播放",
+                    "Embedded videos cannot be played online yet"
                 )
                 else -> tr("无法获取播放地址", "Could not get the playback URL")
             },

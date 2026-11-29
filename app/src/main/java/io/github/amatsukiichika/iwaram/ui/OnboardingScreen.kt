@@ -271,7 +271,7 @@ private fun OnboardingPage(content: @Composable ColumnScope.() -> Unit) {
 
 /** 页标题与一行说明。 */
 @Composable
-private fun PageHeading(title: String, subtitle: String) {
+private fun PageHeading(title: String, subtitle: String? = null) {
     Column {
         Text(
             text = title,
@@ -279,12 +279,14 @@ private fun PageHeading(title: String, subtitle: String) {
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (subtitle != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -294,7 +296,6 @@ private fun LanguagePage(language: LanguageMode, onLanguageChange: (LanguageMode
     OnboardingPage {
         PageHeading(
             title = tr("欢迎使用 IwaraM", "Welcome to IwaraM"),
-            subtitle = tr("几步完成初始设置，之后随时可以修改。", "A few quick steps and you are ready; you can change this later."),
         )
         AppEntryCard(title = tr("界面语言", "Interface language")) {
             PillSelector(
@@ -306,12 +307,6 @@ private fun LanguagePage(language: LanguageMode, onLanguageChange: (LanguageMode
                 segmentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
             )
         }
-        Text(
-            text = tr("切换语言会立即生效。", "Switching the language applies immediately."),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
     }
 }
 
@@ -322,13 +317,12 @@ private fun LibraryPage(libraryName: String?, onPickLibrary: () -> Unit) {
         PageHeading(
             title = tr("选择本地文件夹", "Choose your local folder"),
             subtitle = tr(
-                "IwaraM 不会上传你的文件：选择一个存放视频或音频的文件夹，应用会在本机扫描并索引。",
-                "IwaraM never uploads your files. Point it at a folder of your own videos or audio and it indexes it on this device.",
+                "文件只在本机扫描，不会上传。",
+                "Files are scanned on this device only; nothing is uploaded.",
             ),
         )
         FolderCard(
             title = tr("视频文件夹", "Video folder"),
-            subtitle = tr("本地库的根目录", "Root of your local library"),
             name = libraryName,
             emptyLabel = tr("尚未选择", "Not chosen yet"),
             buttonLabel = if (libraryName == null) tr("选择文件夹", "Choose folder") else tr("重新选择", "Change folder"),
@@ -356,14 +350,9 @@ private fun DownloadPage(
     OnboardingPage {
         PageHeading(
             title = tr("下载文件夹", "Download folder"),
-            subtitle = tr(
-                "在线下载的视频会保存到这里；不选择则跟随视频文件夹。",
-                "Online downloads are saved here. Skip this and they follow your video folder.",
-            ),
         )
         FolderCard(
             title = tr("下载位置", "Download location"),
-            subtitle = tr("可选，之后可在设置中修改", "Optional; change it later in Settings"),
             name = downloadName,
             emptyLabel = tr("跟随视频文件夹", "Follows the video folder"),
             buttonLabel = if (downloadName == null) tr("选择文件夹", "Choose folder") else tr("更改", "Change"),
@@ -389,7 +378,6 @@ private fun PreferencePage(
     OnboardingPage {
         PageHeading(
             title = tr("内容偏好", "Content preferences"),
-            subtitle = tr("先用默认值即可，之后可在「设置」中修改。", "The defaults are fine to start; change them later in Settings."),
         )
         AppEntryCard(
             title = tr("默认 R18", "Default R18"),
@@ -398,7 +386,6 @@ private fun PreferencePage(
         )
         AppEntryCard(
             title = tr("卡片显示标签", "Show tags on cards"),
-            subtitle = tr("在视频卡片底部显示标签", "Show tags below each video card"),
             trailing = { Switch(checked = showTags, onCheckedChange = onShowTagsChange) },
         )
     }
@@ -418,7 +405,6 @@ private fun DonePage(
     OnboardingPage {
         PageHeading(
             title = tr("准备就绪", "Ready to go"),
-            subtitle = tr("确认一下这些选择，之后都可以在「设置」中修改。", "Here is what you picked; everything can be changed later in Settings."),
         )
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
             Column(
@@ -459,12 +445,6 @@ private fun DonePage(
                 )
             }
         }
-        Text(
-            text = tr("设置保存在本机，不会上传到任何服务器。", "Settings stay on this device and are never uploaded."),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
     }
 }
 
@@ -472,7 +452,7 @@ private fun DonePage(
 @Composable
 private fun FolderCard(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     name: String?,
     emptyLabel: String,
     buttonLabel: String,
