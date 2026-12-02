@@ -1,12 +1,16 @@
 package io.github.amatsukiichika.iwaram.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -20,30 +24,32 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.amatsukiichika.iwaram.data.GitHubRelease
 import io.github.amatsukiichika.iwaram.i18n.tr
-import io.github.amatsukiichika.iwaram.ui.browse.accentChipColors
 import io.github.amatsukiichika.iwaram.ui.components.AppEntryCard
 import io.github.amatsukiichika.iwaram.ui.components.PillSegment
 import io.github.amatsukiichika.iwaram.ui.components.PillSelector
 
 /**
- * 检查频率选项；除 [OFF] 外 value 与 IwaraRepository 的存储值一致。
+ * 检查频率选项；value 与 IwaraRepository 的存储值一致。
  *
- * [OFF] 不是存储值：它表示"自动检查已关闭"（仓库里的 updateAutoCheck = false）。
- * 关掉时保留上一次选的频率，重新选一个频率就会连同开关一起打开。
+ * 开关与频率同卡：Switch 是"自动检查是否开启"的唯一入口，关闭时只留开关行、不保留频率态；
+ * 频率只在开启后展示。
  */
 private enum class IntervalOption(
     private val labelZh: String,
     private val labelEn: String,
     val value: String
 ) {
-    OFF("禁用自动检测", "Never check", "off"),
-    EACH_START("每次启动", "Every launch", "each_start"),
+    EACH_START("启动时", "At launch", "each_start"),
     DAILY("每天", "Daily", "daily"),
     WEEKLY("每周", "Weekly", "weekly");
 
     /** 当前界面语言下的选项名（组合期读取，切换语言会重组）。 */
     val label: String get() = tr(labelZh, labelEn)
 }
+
+/** 频率三档的分段数据。 */
+private fun intervalSegments(): List<PillSegment<String>> =
+    IntervalOption.entries.map { PillSegment(it.value, it.label) }
 
 /** 更新通道二选；值与 IwaraRepository 的存储值一致。 */
 private fun channelSegments(): List<PillSegment<String>> = listOf(
@@ -137,35 +143,26 @@ fun UpdateContent(updateVm: UpdateViewModel, modifier: Modifier = Modifier) {
                 segmentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
             )
         }
+        // 开关与频率同卡：关闭时只剩标题行，开启后频率三档在下方展开（与筛选页同款进退场规格）。
         AppEntryCard(
-            title = tr("启动时检查更新", "Check for updates at launch"),
+            title = tr("自动检查更新", "Check for updates automatically"),
             trailing = {
                 Switch(checked = autoCheck, onCheckedChange = updateVm::setAutoCheck)
             }
-        )
-        AppEntryCard(
-            title = tr("检查频率", "Check frequency")
         ) {
-            // 四个选项在窄屏放不下一行，用 FlowRow 允许换行（禁用自动检测是常规诉求）。
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            AnimatedVisibility(
+                visible = autoCheck,
+                enter = fadeIn(tween(220)) + expandVertically(tween(240)),
+                exit = fadeOut(tween(180)) + shrinkVertically(tween(200))
             ) {
-                IntervalOption.entries.forEach { option ->
-                    FilterChip(
-                        selected = if (autoCheck) interval == option.value else option == IntervalOption.OFF,
-                        onClick = {
-                            if (option == IntervalOption.OFF) {
-                                updateVm.setAutoCheck(false)
-                            } else {
-                                updateVm.setInterval(option.value)
-                                if (!autoCheck) updateVm.setAutoCheck(true)
-                            }
-                        },
-                        label = { Text(option.label) },
-                        colors = accentChipColors()
-                    )
-                }
+                PillSelector(
+                    segments = intervalSegments(),
+                    selected = interval,
+                    onSelect = updateVm::setInterval,
+                    modifier = Modifier.fillMaxWidth(),
+                    evenWeight = true,
+                    segmentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                )
             }
         }
         AppEntryCard(

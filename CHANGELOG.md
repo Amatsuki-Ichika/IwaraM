@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Automatic update checks and their frequency now share one card: the switch alone turns checking off, and the launch/daily/weekly choices expand below it with the same animation as other collapsible settings.
+
 - Local video actions now use one four-action sheet from both the library card long-press and the player's "More" button: match iwara ID, check file integrity, remove from the library, and delete permanently. The sheet uses single-line actions with no subtitles, and a pure online video no longer shows the button.
 
 - Onboarding, settings, dialogs and update screens drop explanatory subtitles that restate the title or repeat the confirmation text; the remaining essential details moved into the titles.
