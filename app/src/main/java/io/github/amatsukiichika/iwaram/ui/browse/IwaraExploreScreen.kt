@@ -426,7 +426,7 @@ private fun SearchResultsGrid(
                     // 这份 ecchi 是「默认 R18」设置项强制的：清除按钮无用（会被再强制回去），
                     // 只能如实提示去哪儿关。
                     Text(
-                        tr("设置里开着「默认 R18」，关掉它才能看到全部分级", "“Default R18” is on in settings — turn it off to see every rating"),
+                        tr("关闭「默认 R18」以查看全部分级", "Turn off “Default R18” to see every rating"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,

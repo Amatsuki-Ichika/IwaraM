@@ -43,10 +43,14 @@ import io.github.amatsukiichika.iwaram.ui.COVER_DIM_ALPHA
 import io.github.amatsukiichika.iwaram.ui.COVER_MOTION_MS
 import io.github.amatsukiichika.iwaram.ui.COVER_SHIFT_DP
 import io.github.amatsukiichika.iwaram.ui.BackVelocityTracker
+import io.github.amatsukiichika.iwaram.ui.LocalVideoActionsDialogs
+import io.github.amatsukiichika.iwaram.ui.LocalVideoActionsSheet
 import io.github.amatsukiichika.iwaram.ui.VideoViewModel
+import io.github.amatsukiichika.iwaram.ui.components.AppBottomSheet
 import io.github.amatsukiichika.iwaram.ui.exitDurationMs
 import io.github.amatsukiichika.iwaram.ui.rememberAdaptivePageShape
 import io.github.amatsukiichika.iwaram.data.IwaraVideoItem
+import io.github.amatsukiichika.iwaram.data.VideoEntity
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -63,7 +67,9 @@ private const val EXIT_SLIDE_MS = 320
 
 /** 动作面板（ModalBottomSheet 独立窗口）不参与页面栈渲染。 */
 internal fun IwaraOverlay.isActionSheet(): Boolean =
-    this is IwaraOverlay.VideoActions || this is IwaraOverlay.ImageActions
+    this is IwaraOverlay.VideoActions ||
+        this is IwaraOverlay.LocalVideoActions ||
+        this is IwaraOverlay.ImageActions
 
 /**
  * 覆盖层"仍在屏上"的最上层序号：活栈顶页与退场页里取最大者（null = 完全离场）。
@@ -124,7 +130,9 @@ fun IwaraOverlayHost(
      */
     onLeavingTopSeqChange: (Long?) -> Unit = {},
     /** 动作面板里的「检查文件完整性」；null = 不显示该行（仅已下载的视频显示）。 */
-    onCheckIntegrity: ((IwaraVideoItem) -> Unit)? = null
+    onCheckIntegrity: ((IwaraVideoItem) -> Unit)? = null,
+    /** 本地动作面板里的「检查文件完整性」；由宿主打开完整性弹窗。 */
+    onCheckLocalIntegrity: (VideoEntity) -> Unit = {}
 ) {
     val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
     // 让位量用固定 dp（[COVER_SHIFT_DP]，条目卡首字恰被屏缘盖住的口径）。
@@ -144,6 +152,12 @@ fun IwaraOverlayHost(
     // 与 frozenGesture 配对的松手速度（进度/秒）：退场动画按"剩余距离 / 该速度"换算时长、
     // 用快出慢停缓动衔接，消除"松手先停一下"的手感。0 = 没有可用速度（慢松手/非手势退出）。
     val frozenVelocity = remember { mutableStateMapOf<Long, Float>() }
+
+    // 本地动作面板的二级确认状态：面板是 overlay，关掉后宿主仍在场，
+    //   所以状态放在这里而不是面板里；否则弹栈会连目标一起丢掉。
+    var localLinkTarget by remember { mutableStateOf<VideoEntity?>(null) }
+    var localPendingRemove by remember { mutableStateOf<VideoEntity?>(null) }
+    var localPendingDelete by remember { mutableStateOf<VideoEntity?>(null) }
 
     // ---- 退场页生命周期 ----
     // 上一帧的栈快照：与当前栈**同步**做差（不走 effect），退场页当帧就进渲染列表 → 不闪帧。
@@ -238,10 +252,43 @@ fun IwaraOverlayHost(
     when (val sheet = overlays.lastOrNull()?.overlay) {
         is IwaraOverlay.VideoActions ->
             VideoActionsSheet(sheet.video, cvm, actions, { onPop() }, sheet.pickPlaylistDirectly, onCheckIntegrity)
+        is IwaraOverlay.LocalVideoActions -> AppBottomSheet(onDismiss = { onPop() }) {
+            LocalVideoActionsSheet(
+                video = sheet.video,
+                onManualLink = {
+                    localLinkTarget = sheet.video
+                    onPop()
+                },
+                onRemoveFromLibrary = {
+                    localPendingRemove = sheet.video
+                    onPop()
+                },
+                onPermanentDelete = {
+                    localPendingDelete = sheet.video
+                    onPop()
+                },
+                onCheckIntegrity = {
+                    onPop()
+                    onCheckLocalIntegrity(sheet.video)
+                },
+                onDismiss = { onPop() }
+            )
+        }
         is IwaraOverlay.ImageActions ->
             ImageActionsSheet(sheet.image, cvm, actions) { onPop() }
         else -> Unit
     }
+
+    // 面板关闭后再开确认框：状态在宿主层，弹栈不会丢目标；同一帧只有一层浮层。
+    LocalVideoActionsDialogs(
+        linkTarget = localLinkTarget,
+        pendingRemove = localPendingRemove,
+        pendingDelete = localPendingDelete,
+        vm = vm,
+        onDismissLink = { localLinkTarget = null },
+        onDismissRemove = { localPendingRemove = null },
+        onDismissDelete = { localPendingDelete = null }
+    )
 
     // 预测式返回（设置页/播放页同款）：跟手右滑；越过阈值松手**立刻**弹栈、不加任何补间，
     // 取消则同步复位。取消路径不含挂起点，避免协程被打断导致状态卡住。

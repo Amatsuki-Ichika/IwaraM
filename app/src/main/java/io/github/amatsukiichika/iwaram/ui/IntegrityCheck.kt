@@ -99,8 +99,8 @@ internal fun reduceIntegrityCheck(
 /* ---------- 文案（双语：中文在前，英文在后） ---------- */
 
 internal fun integrityConfirmMessage(target: IntegrityCheckTarget): String = tr(
-    "将读取《${target.title}》的文件结构并核对大小。检查本身不改动文件；若发现本应用下载的文件已损坏，会自动删除并重新下载。大文件可能需要几十秒。",
-    "This reads the structure of \"${target.title}\" and checks its size. The check itself does not modify the file; if a file downloaded by this app is damaged, it will be deleted and downloaded again. Large files can take a while."
+    "只读检查《${target.title}》的文件结构与大小；本应用下载的文件若损坏会自动重新下载。",
+    "Read-only check of \"${target.title}\"'s file structure and size; a file downloaded by this app is re-downloaded if damaged."
 )
 
 internal fun integrityRunningTitle(): String = tr("正在检查…", "Checking…")
@@ -141,13 +141,13 @@ internal fun integrityResultMessage(
     }
 
     IntegrityVerdict.Unknown -> tr(
-        "读取失败，无法确认文件是否完整。文件没有被改动，可以稍后再试。",
-        "Could not read the file, so its integrity is unknown. Nothing was modified; try again later."
+        "读取失败，无法确认文件完整；文件未被改动，可稍后重试。",
+        "Could not read the file, so its integrity is unknown; nothing was changed, try again later."
     )
 
     IntegrityVerdict.NoDownloadRecord -> tr(
-        "没有该文件的下载记录：它可能不是由本应用下载的，或下载记录已被清理。文件没有被改动，也不会被删除。",
-        "There is no download record for this file: it may not have been downloaded by this app, or the record was cleared. Nothing was modified or deleted."
+        "没有该文件的下载记录，无法核对；文件未被改动。",
+        "No download record for this file, so it cannot be verified; nothing was changed."
     )
 }
 

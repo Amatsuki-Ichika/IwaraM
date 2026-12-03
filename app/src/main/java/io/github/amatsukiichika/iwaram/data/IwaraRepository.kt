@@ -815,8 +815,8 @@ fun downloadFailureText(code: String?, fallback: String?): String? {
     }
     return when (code) {
         DownloadFailureCode.NO_LIBRARY_ROOT -> tr(
-            "尚未设置管理器根目录，请先在设置里选择文件夹",
-            "No library folder is set. Choose one in Settings first"
+            "请先在设置中选择本地库文件夹",
+            "Choose a library folder in Settings first"
         )
         DownloadFailureCode.DOWNLOAD_DIR_INACCESSIBLE -> tr(
             "无法访问下载目录（可能未授予写入权限），请在设置里重新选择下载目录或恢复默认",

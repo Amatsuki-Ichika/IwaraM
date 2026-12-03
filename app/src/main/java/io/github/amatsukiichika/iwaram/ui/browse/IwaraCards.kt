@@ -76,7 +76,7 @@ fun LoginRequiredPanel(hint: String) {
         Spacer(Modifier.size(12.dp))
         Text(hint, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            tr("请到「我的」页登录 Iwara 账号", "Sign in to Iwara on the Me tab"),
+            tr("请先在「我的」页登录", "Sign in on the Me tab first"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

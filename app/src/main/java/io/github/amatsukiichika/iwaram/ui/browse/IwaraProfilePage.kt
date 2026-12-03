@@ -1017,6 +1017,7 @@ private fun AuthorVideosGrid(
                             is AuthorVideoRow.LocalV -> VideoCard(
                                 video = row.video,
                                 onClick = { actions.playLocalVideo(row.video) },
+                                onLongClick = { actions.openLocalVideoActions(row.video) },
                                 onTagClick = { actions.openTagVideos(it, false) },
                                 showTags = true,
                                 // 与在线条目共用同一个设置开关（组件内部还会再判 rating 是否真为 ecchi）。

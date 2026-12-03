@@ -87,6 +87,8 @@ data class IwaraNavActions(
     val openImage: (IwaraImageItem) -> Unit,
     val openPost: (IwaraPostItem) -> Unit,
     val openVideoActions: (IwaraVideoItem) -> Unit,
+    /** 本地文件管理动作：匹配 / 检查完整性 / 移除 / 彻底删除。 */
+    val openLocalVideoActions: (VideoEntity) -> Unit,
     val openImageActions: (IwaraImageItem) -> Unit,
     val openFavorites: () -> Unit,
     val openPlaylists: () -> Unit,

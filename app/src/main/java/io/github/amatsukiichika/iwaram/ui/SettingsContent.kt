@@ -145,14 +145,12 @@ internal fun GeneralContent(
             vm = vm,
             themeMode = themeMode,
             themeColor = themeColor,
-            showTags = showTags,
-            onInfo = onInfo
+            showTags = showTags
         )
     }
     SettingsSection(tr("本地库", "Local library")) {
         AppEntryCard(
-            title = tr("隐藏未匹配的视频", "Hide unmatched videos"),
-            subtitle = tr("本地视频尚未匹配 Iwara id 时不显示", "Hide local videos not yet matched to an Iwara ID"),
+            title = tr("隐藏未匹配 iwara ID 的视频", "Hide videos without an iwara ID"),
             trailing = { Switch(checked = hideUnmatched, onCheckedChange = vm::setHideUnmatched) }
         )
     }
@@ -171,8 +169,8 @@ internal fun GeneralContent(
         AppEntryCard(
             title = tr("截图保护", "Protect screenshots"),
             subtitle = tr(
-                "开启后截屏、录屏与最近任务预览均为黑屏，避免敏感内容外泄",
-                "Blank screenshots, recordings and the recent-apps preview to keep sensitive content private"
+                "截屏、录屏与最近任务预览显示为黑屏",
+                "Screenshots, recordings and the recent-apps preview are blank"
             ),
             trailing = { Switch(checked = screenshotProtection, onCheckedChange = repo::setScreenshotProtection) }
         )
@@ -185,8 +183,7 @@ private fun AppearanceContent(
     vm: VideoViewModel,
     themeMode: String,
     themeColor: String,
-    showTags: Boolean,
-    onInfo: (String, String) -> Unit
+    showTags: Boolean
 ) {
     // 选项 chips 已自明（浅色/深色/跟随系统），不再用副标题复述一遍。
     AppEntryCard(title = tr("主题模式", "Theme mode")) {
@@ -198,7 +195,6 @@ private fun AppearanceContent(
     }
     AppEntryCard(
         title = tr("卡片显示标签", "Show tags on cards"),
-        subtitle = tr("在视频卡片底部显示标签", "Show tags at the bottom of video cards"),
         trailing = { Switch(checked = showTags, onCheckedChange = vm::setShowTags) }
     )
     // 强调色块本身自明，去掉"应用强调色，全局生效"这类复述。
@@ -244,16 +240,7 @@ private fun AppearanceContent(
     val glassMode = GlassMode.of(vm.glassModeFlow.collectAsStateWithLifecycle().value)
     // 当前档位由下方 chips 高亮表达，副标题不再复述档位名。
     AppEntryCard(
-        title = tr("材质", "Material"),
-        info = tr(
-            "「关」= 实心不透明，材质系统整体关闭；「透明」= 半透明色罩、无模糊（零成本）；" +
-                "「磨砂」= 真实背景模糊 + 边缘折射（AndroidLiquidGlass，需要 Android 12+，折射部分 13+，默认）。",
-            "'Off' = solid and opaque, the material system is disabled entirely; " +
-                "'Translucent' = translucent tint without blur (zero cost); " +
-                "'Frosted' = real background blur + edge refraction (AndroidLiquidGlass, " +
-                "requires Android 12+, refraction part 13+, default)."
-        ),
-        onInfo = onInfo
+        title = tr("材质", "Material")
     ) {
         Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             ChoiceChips(
@@ -266,7 +253,6 @@ private fun AppearanceContent(
     // 滑条右侧有实时百分比显示，副标题不再解释"0% = 完全透明"；作用范围保留列举。
     BarTuningCard(
         title = tr("材质不透明度", "Material opacity"),
-        subtitle = tr("底栏 · 顶栏 · 悬浮条 · 回顶按钮", "Bottom bar · top bar · floating bar · scroll-to-top button"),
         value = vm.glassOpacityFlow.collectAsStateWithLifecycle().value,
         onValueChange = vm::setGlassOpacity
     )
@@ -284,21 +270,14 @@ private fun ContentRatingContent(
         // 开关的唯一效果就是"只显示 R18"，副标题原是标题的同义复述 → 删；
         // info 只留开关之外的行为变化（隐藏筛选/恢复手动筛选）。
         info = tr(
-            "开启后只显示 R18 内容（在线与本地），并隐藏分级筛选项；关闭后恢复手动分级筛选。",
-            "Only R18 content is shown (online and local) and the rating filter is hidden; " +
-                "switch it off to restore manual rating filtering."
+            "只显示 R18 内容，并隐藏分级筛选。",
+            "Only R18 content is shown and the rating filter is hidden."
         ),
         onInfo = onInfo,
         trailing = { Switch(checked = defaultR18, onCheckedChange = vm::setDefaultR18) }
     )
     AppEntryCard(
         title = tr("显示 R18 标签", "Show R18 badge"),
-        subtitle = tr("在卡片右上角显示 R18 角标", "Show the R18 badge in the top-right corner of cards"),
-        info = tr(
-            "只给确实为 R18 的内容打角标；未匹配到 iwara 的本地视频不打标。",
-            "Only content confirmed as R18 gets the badge; local videos not matched to iwara are not badged."
-        ),
-        onInfo = onInfo,
         trailing = { Switch(checked = showR18Tag, onCheckedChange = vm::setShowR18Tag) }
     )
 }
@@ -318,8 +297,7 @@ internal fun PlaybackContent(
 ) {
     SettingsSection(tr("默认", "Defaults")) {
         AppEntryCard(
-            title = tr("全屏方向", "Fullscreen orientation"),
-            subtitle = tr("智能识别=按视频画面宽高比自动选横/竖屏", "Smart = pick landscape/portrait from the video's aspect ratio")
+            title = tr("全屏方向", "Fullscreen orientation")
         ) {
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 ChoiceChips(
@@ -330,10 +308,7 @@ internal fun PlaybackContent(
             }
         }
         AppEntryCard(
-            title = tr("默认分辨率", "Default resolution"),
-            subtitle = tr("在线视频优先使用的清晰度", "Preferred quality for online videos"),
-            info = tr("该档位不可用时自动回退到最高可用档。", "Falls back to the highest available quality when this one is unavailable."),
-            onInfo = onInfo
+            title = tr("默认分辨率", "Default resolution")
         ) {
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 ChoiceChips(
@@ -344,11 +319,7 @@ internal fun PlaybackContent(
             }
         }
         AppEntryCard(
-            title = tr("下载分辨率", "Download resolution"),
-            subtitle = tr("下载在线视频优先使用的清晰度", "Preferred quality when downloading online videos"),
-            // 回退规则与「默认分辨率」一致，不再逐字重复；两者各管播放/下载自明。
-            info = tr("该档位不可用时自动回退到最高可用档。", "Falls back to the highest available quality when this one is unavailable."),
-            onInfo = onInfo
+            title = tr("下载分辨率", "Download resolution")
         ) {
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 ChoiceChips(
@@ -383,9 +354,6 @@ private fun SuperResContent(
 ) {
     AppEntryCard(
         title = tr("默认启用超分", "Enable super resolution by default"),
-        subtitle = tr("本地 / 在线通用", "Applies to local and online videos"),
-        // 副标题与 info 原有一半逐字重复（"播放时默认应用"≈"决定播放页打开时的默认状态"），
-        //   info 只留开关之外的行为说明。
         info = tr(
             "播放页打开时的默认状态；播放中可随时在超分菜单临时切换，不影响此默认值。",
             "Initial state when the player opens; you can switch it at any time in the super resolution menu without changing this default."
@@ -425,8 +393,7 @@ internal fun StorageContent(
     val repo = LocalAppRepository.current
     val autoResumeDownloads by repo.autoResumeDownloads.collectAsStateWithLifecycle()
     AppEntryCard(
-        title = tr("视频根目录", "Video root folder"),
-        subtitle = tr("选择后自动递归导入其中所有视频", "Imports every video inside automatically, recursively")
+        title = tr("视频根目录（含子文件夹）", "Video root folder (includes subfolders)")
     ) {
         Text(
             text = rootName.ifBlank { tr("未设置", "Not set") },
@@ -443,11 +410,10 @@ internal fun StorageContent(
         }
     }
     AppEntryCard(
-        title = tr("下载目录", "Download folder"),
-        subtitle = tr("在线视频的保存位置", "Where online videos are saved")
+        title = tr("下载目录", "Download folder")
     ) {
         Text(
-            text = downloadRootName.ifBlank { tr("默认（管理器根目录）", "Default (manager root folder)") },
+            text = downloadRootName.ifBlank { tr("默认（本地库文件夹）", "Default (library folder)") },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
@@ -469,11 +435,7 @@ internal fun StorageContent(
     }
     // 总开关：关掉后打开 App 不自动续跑排队/进行中的下载（暂停中的从不自动开始）。
     AppEntryCard(
-        title = tr("下载自动继续", "Auto-resume downloads"),
-        subtitle = tr(
-            "打开应用时自动续跑排队/中断的下载；暂停中的任务不会自动开始",
-            "Resume queued/interrupted downloads when the app opens; paused downloads never auto-start"
-        ),
+        title = tr("下载自动继续（不含暂停）", "Auto-resume downloads (not paused)"),
         trailing = {
             Switch(checked = autoResumeDownloads, onCheckedChange = repo::setAutoResumeDownloads)
         }
@@ -495,7 +457,6 @@ internal fun DeveloperContent(
     // 诊断入口：诊断日志常开记录，让任何页面复现的问题都能就地回看。
     AppEntryCard(
         title = tr("运行状态 / 日志", "Status / logs"),
-        subtitle = tr("网络、超分与错误状态；日志可一键复制", "Network, super resolution and error status; logs can be copied in one tap"),
         onClick = onOpenDiagnostics
     )
 
@@ -507,7 +468,7 @@ internal fun DeveloperContent(
 @Composable
 private fun BarTuningCard(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     value: Float,
     onValueChange: (Float) -> Unit,
     display: (Float) -> String = { "${(it * 100).roundToInt()}%" }
@@ -538,7 +499,6 @@ internal fun AboutContent(onShowOnboarding: () -> Unit = {}) {
     // 版本号与更新入口由 UpdateContent（同一分类下的更新卡片）展示，这里不重复。
     AppEntryCard(
         title = tr("再次查看首次引导", "Show the first-run guide again"),
-        subtitle = tr("重看语言、文件夹与偏好设置的介绍", "Replay the language, folder and preference tour"),
         onClick = onShowOnboarding
     )
 }

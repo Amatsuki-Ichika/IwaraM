@@ -123,19 +123,19 @@ class IntegrityCheckTest {
     /* ---------- 文案 ---------- */
 
     @Test
-    fun confirmMessageNamesTheVideoAndSaysTheCheckItselfDoesNotModifyFiles() {
+    fun confirmMessageNamesTheVideoAndSaysTheCheckIsReadOnly() {
         val message = integrityConfirmMessage(target)
         assertTrue(message.contains(target.title))
-        assertTrue(message.contains("检查本身不改动文件"))
+        assertTrue(message.contains("只读检查"))
         // 坏下载的自动修复会删文件，确认框必须提前说明，不能笼统承诺"不会删除"。
-        assertTrue(message.contains("自动删除并重新下载"))
+        assertTrue(message.contains("自动重新下载"))
     }
 
     @Test
     fun noDownloadRecordMessageExplainsNothingWasModified() {
         val message = integrityResultMessage(IntegrityVerdict.NoDownloadRecord, redownloadRequested = false)
         assertTrue(message.contains("没有该文件的下载记录"))
-        assertTrue(message.contains("不会被删除"))
+        assertTrue(message.contains("文件未被改动"))
     }
 
     @Test

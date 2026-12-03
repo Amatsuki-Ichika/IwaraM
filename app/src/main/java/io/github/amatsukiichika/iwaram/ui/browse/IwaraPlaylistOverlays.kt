@@ -228,7 +228,7 @@ fun PlaylistDetailOverlay(
         if (playlist != null && shown.isEmpty()) {
             Text(
                 if (contents.isNotEmpty()) tr("筛选后没有符合的内容（已隐藏 ${contents.size} 项）", "No content matches the filters (${contents.size} hidden)")
-                else tr("播放列表为空（或该列表内容暂无法获取）", "The playlist is empty (or its content is temporarily unavailable)"),
+                else tr("播放列表为空或暂无法获取", "The playlist is empty or temporarily unavailable"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp)

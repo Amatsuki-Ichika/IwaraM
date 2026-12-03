@@ -100,8 +100,8 @@ private fun LoginForm(cvm: IwaraClientViewModel, actions: IwaraNavActions) {
         Text(tr("登录 Iwara 账号", "Sign in to Iwara"), style = MaterialTheme.typography.titleLarge)
         Text(
             tr(
-                "账号密码只用于向 iwara.tv 官方接口登录，本机保存的是会话令牌",
-                "Credentials are sent only to the official iwara.tv API; only a session token is stored on this device"
+                "仅发送到 iwara.tv 官方接口；本机只保存会话令牌",
+                "Sent only to the official iwara.tv API; only a session token is stored on this device"
             ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -149,15 +149,6 @@ private fun LoginForm(cvm: IwaraClientViewModel, actions: IwaraNavActions) {
             }
             Text(if (session.busy) tr("登录中…", "Signing in…") else tr("登录", "Sign in"))
         }
-        Text(
-            tr(
-                "登录后可用：订阅流、收藏、点赞、评论、关注、播放列表",
-                "After signing in: subscriptions, favorites, likes, comments, following, playlists"
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 16.dp)
-        )
         Spacer(Modifier.size(20.dp))
         SettingsEntryRow(actions)
     }

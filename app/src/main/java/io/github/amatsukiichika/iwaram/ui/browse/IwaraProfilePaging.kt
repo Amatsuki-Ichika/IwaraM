@@ -135,7 +135,7 @@ internal fun OnlineFailedHint(onRetry: () -> Unit) {
 internal fun OfflineHint(unmatchedLocal: Boolean, offlineText: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
-            if (unmatchedLocal) tr("这些本地视频未匹配到 iwara，没有在线内容", "These local videos did not match iwara, so there is no online content") else offlineText,
+            if (unmatchedLocal) tr("未匹配 iwara，无在线内容", "Not matched to iwara; no online content") else offlineText,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
@@ -165,8 +165,8 @@ internal fun TargetUnavailableHint(showUnmatchedNote: Boolean) {
                 Spacer(Modifier.size(8.dp))
                 Text(
                     tr(
-                        "这些本地视频未匹配到 iwara，没有在线内容",
-                        "These local videos did not match iwara, so there is no online content"
+                        "未匹配 iwara，无在线内容",
+                        "Not matched to iwara; no online content"
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
