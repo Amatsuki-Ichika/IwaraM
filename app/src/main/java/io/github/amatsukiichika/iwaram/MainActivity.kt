@@ -805,46 +805,6 @@ class MainActivity : ComponentActivity() {
          */
         var overlayExitSeq by remember { mutableStateOf<Long?>(null) }
 
-        fun popOverlay() {
-            if (overlays.isNotEmpty()) {
-                val removed = overlays.removeAt(overlays.lastIndex)
-                // 页面（不是独立窗口的动作面板）弹出后还要播退场：当帧就记为"仍在屏"的最上层，
-                // 等宿主下一帧回报的话，这一帧它的 zIndex 会塌到 0（被播放页/设置页盖住）。
-                if (!removed.isActionSheet) overlayExitSeq = removed.seq
-            }
-        }
-
-        /** 弹掉 [keepIndex] 之上的所有覆盖层页（[keepIndex] = -1 表示全弹）；理由同 [popOverlay]。 */
-        fun popOverlaysAbove(keepIndex: Int) {
-            val removed = overlays.drop(keepIndex + 1)
-            while (overlays.size > keepIndex + 1) overlays.removeAt(overlays.lastIndex)
-            removed.lastOrNull { !it.isActionSheet }?.let { overlayExitSeq = it.seq }
-        }
-
-        /** 从动作面板进入新页面时替换面板本身，避免返回时又回到面板。 */
-        fun pushOverlay(overlay: IwaraOverlay) {
-            val top = overlays.lastOrNull()?.overlay
-            when {
-                // 用新序号替换面板：面板本身不参与退场动画（isActionSheet 被排除），
-                // 保留旧序号会让新页面继承"已存在"身份、没有入场动画，看起来像原地跳变。
-                top is IwaraOverlay.VideoActions || top is IwaraOverlay.LocalVideoActions || top is IwaraOverlay.ImageActions ->
-                    overlays[overlays.lastIndex] = OverlayEntry(nextOverlaySeq(), overlay)
-                // 连点两下同一个页面（结构相等即同一页）不重复压栈，否则会叠出两层一模一样的页面。
-                top == overlay -> Unit
-                // 同一个作者页只允许在栈里存在一层：已经存在就回退到那一层（把上面的都弹掉），
-                // 不再新压一层（新层会当帧盖住正在退场的播放页）。
-                overlay is IwaraOverlay.Profile -> {
-                    val idx = profileRevertIndex(overlays.map { it.overlay }, overlay)
-                    if (idx >= 0) {
-                        popOverlaysAbove(idx)
-                    } else {
-                        overlays.add(OverlayEntry(nextOverlaySeq(), overlay))
-                    }
-                }
-                else -> overlays.add(OverlayEntry(nextOverlaySeq(), overlay))
-            }
-        }
-
         // ---- 三层二级页的绘制顺序由「打开序号」决定 ----
         // 若把层序写死（Scaffold → 压暗层 → 覆盖层栈 → 设置页 → 播放页，最后画的最上面），
         // "在播放页里点作者"时作者页只能从播放页下面滑进来；且 PredictiveBackHandler 按
@@ -870,6 +830,18 @@ class MainActivity : ComponentActivity() {
         val playerSlide = remember { Animatable(1f) }   // 1 = 全屏外右；0 = 就位
         /** 本次入场的位移起点：1 = 从屏外右侧滑入；0 = 原位落位（恢复下层播放页时）。 */
         var playerEntryFrom by remember { mutableFloatStateOf(1f) }
+        /**
+         * 恢复下层播放页时，挂载当帧先按"已落位"绘制。
+         *
+         * playerSlide 还停在上一页的退场位置，snapTo 要等下一帧才生效；若这一帧照常读它，
+         * 退场中的上层页会让开一条缝、露出下面的主页。入场 effect 把真实位移补齐后清除本标记。
+         */
+        var playerDrawAtRest by remember { mutableStateOf(false) }
+        /**
+         * 播放页挂载状态。提前到恢复函数之前声明：恢复下层播放页时要在同一帧把 targetState 置 true，
+         * 否则退场中的上层页先让开、播放页晚一帧挂载，中间会闪出主页。
+         */
+        val playerVisible = remember { MutableTransitionState(false) }
         /** 入场补间/定序的作用域：「覆盖层上再叠一层播放页」要先归位到屏外，再换新层号。 */
         val playerEntryScope = rememberCoroutineScope()
         /** 下层播放页快照（见 [SavedPlayback]）；非空表示还有页面压在播放页上。 */
@@ -900,13 +872,20 @@ class MainActivity : ComponentActivity() {
         val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
         // 入场由 playerSeq 触发：每次打开都分配新层号，包括"覆盖层上面再叠一层播放页"。
         LaunchedEffect(playerSeq, showingPlayer) {
-            if (!showingPlayer) return@LaunchedEffect
+            if (!showingPlayer) {
+                // 恢复下层播放页的当帧就被关掉：撤掉落位覆盖，退场按真实位移走。
+                playerDrawAtRest = false
+                return@LaunchedEffect
+            }
             // 重新进场：撤销"待摘页"，并从 playerEntryFrom 补间回 0
             //（全新打开从屏外滑入；恢复下层播放页时起点就是 0，原地落位）。
             playerExitPending = false
             playerSliding = true
             try {
-                playerSlide.snapTo(playerEntryFrom)
+                // 已在起点就不要再 snap：snapTo 会多等一帧，入场比被盖页的左移晚一帧会露出主页。
+                if (playerSlide.value != playerEntryFrom) playerSlide.snapTo(playerEntryFrom)
+                // 真实位移已与"落位"一致，撤掉挂载当帧的绘制覆盖。
+                playerDrawAtRest = false
                 playerSlide.animateTo(0f, tween(PAGE_SLIDE_MS, easing = FastOutSlowInEasing))
                 // 正常收敛后兜底归位（幂等；被打断时走不到这里，交给下一次 effect 续跑）。
                 playerSlide.snapTo(0f)
@@ -990,13 +969,67 @@ class MainActivity : ComponentActivity() {
             prs.playerStartMs = saved.startMs
             playerSeq = saved.seq
             playerEntryFrom = 0f
+            // playerSlide 还停在上一页的退场位置（= 屏外右），而 snapTo 是挂起函数、要等下一帧。
+            // 恢复页必须**当帧**以落位状态挂载：退场中的上层页正在往右让开，晚一帧就会露出主页。
+            playerDrawAtRest = true
             playerEntrySettled = true
             playerBackMomentum = null
+            // 同一帧挂载：不等 SideEffect 下发（那会晚一帧，退场页让开时露出主页）。
+            playerVisible.targetState = true
             showingPlayer = true
             // 在线地址可能已过期：恢复到下层时重新解析；本地副本直接续播。
             val online = saved.online
             if (online != null && saved.video.localUri.isBlank()) {
                 prs.startResolve(online, closeOnFailure = false)
+            }
+        }
+
+        /**
+         * 弹出栈顶页面。
+         *
+         * [restorePlayer] = false 用于"离开这一栈去别的页面"（例如点标签回底页筛选）：
+         * 此时不应把下层播放页翻出来盖住新页面，快照也一并丢弃。
+         */
+        fun popOverlay(restorePlayer: Boolean = true) {
+            if (overlays.isNotEmpty()) {
+                val removed = overlays.removeAt(overlays.lastIndex)
+                // 页面（不是独立窗口的动作面板）弹出后还要播退场：当帧就记为"仍在屏"的最上层，
+                // 等宿主下一帧回报的话，这一帧它的 zIndex 会塌到 0（被播放页/设置页盖住）。
+                if (!removed.isActionSheet) overlayExitSeq = removed.seq
+            }
+            // 同步恢复：与弹栈同一帧挂载下层播放页，避免退场页让开后闪一帧主页。
+            if (restorePlayer) restoreSavedPlayerIfUncovered() else savedPlayback = null
+        }
+
+        /** 弹掉 [keepIndex] 之上的所有覆盖层页（[keepIndex] = -1 表示全弹）；理由同 [popOverlay]。 */
+        fun popOverlaysAbove(keepIndex: Int, restorePlayer: Boolean = true) {
+            val removed = overlays.drop(keepIndex + 1)
+            while (overlays.size > keepIndex + 1) overlays.removeAt(overlays.lastIndex)
+            removed.lastOrNull { !it.isActionSheet }?.let { overlayExitSeq = it.seq }
+            if (restorePlayer) restoreSavedPlayerIfUncovered() else savedPlayback = null
+        }
+
+        /** 从动作面板进入新页面时替换面板本身，避免返回时又回到面板。 */
+        fun pushOverlay(overlay: IwaraOverlay) {
+            val top = overlays.lastOrNull()?.overlay
+            when {
+                // 用新序号替换面板：面板本身不参与退场动画（isActionSheet 被排除），
+                // 保留旧序号会让新页面继承"已存在"身份、没有入场动画，看起来像原地跳变。
+                top is IwaraOverlay.VideoActions || top is IwaraOverlay.LocalVideoActions || top is IwaraOverlay.ImageActions ->
+                    overlays[overlays.lastIndex] = OverlayEntry(nextOverlaySeq(), overlay)
+                // 连点两下同一个页面（结构相等即同一页）不重复压栈，否则会叠出两层一模一样的页面。
+                top == overlay -> Unit
+                // 同一个作者页只允许在栈里存在一层：已经存在就回退到那一层（把上面的都弹掉），
+                // 不再新压一层（新层会当帧盖住正在退场的播放页）。
+                overlay is IwaraOverlay.Profile -> {
+                    val idx = profileRevertIndex(overlays.map { it.overlay }, overlay)
+                    if (idx >= 0) {
+                        popOverlaysAbove(idx)
+                    } else {
+                        overlays.add(OverlayEntry(nextOverlaySeq(), overlay))
+                    }
+                }
+                else -> overlays.add(OverlayEntry(nextOverlaySeq(), overlay))
             }
         }
 
@@ -1018,6 +1051,8 @@ class MainActivity : ComponentActivity() {
             DiagLog.log("Player", "点击打开播放页（startMs=$startMs）")
             // 上一次手势的退场动量已消费/失效，开新页必须清掉。
             playerBackMomentum = null
+            // 正常打开/换片按真实位移绘制（恢复下层播放页时才会临时置位）。
+            playerDrawAtRest = false
             if (playerHiddenBehindOverlay(overlays, playerSeq, showingPlayer)) {
                 // 覆盖层上再叠一层播放页：先把被盖住的旧页归位到屏外，再换新层号滑入。
                 // 不能直接复用被盖住的那一页——它会从让位位置滑回，看起来像"从左边进"。
@@ -1052,12 +1087,6 @@ class MainActivity : ComponentActivity() {
         }
         prs.onOpenPlayer = { openPlayer(it) }
         prs.onBeforeNewPlayback = { savePlayerUnderOverlay() }
-
-        // 覆盖层栈变化（弹掉盖住播放页的作者页等）后，检查快照的下层播放页能否恢复。
-        // 放在 effect 里而不是 popOverlay 里：恢复要读写上面声明的播放页状态。
-        LaunchedEffect(overlays.toList()) {
-            restoreSavedPlayerIfUncovered()
-        }
 
         /** 打开设置页（同上）。 */
         fun openSettings() {
@@ -1186,10 +1215,9 @@ class MainActivity : ComponentActivity() {
         // 三层的绘制顺序 = 各自"打开序号"的大小（大的画在上面），序号取自同一个进程级计数器，
         // 因此最新打开的页永远在最上面。覆盖层栈用"仍在屏"的最上层序号（含退场页；栈内各页
         // 之间的层序仍由 IwaraOverlayHost 按序渲染）。
-        // 两个"进出场过渡状态"必须在这里声明：它们的 currentState/targetState 要参与下面的
-        // 绘制顺序计算（见 drawSeqs）。各自的 SideEffect 仍在原处只负责下发目标值。
+        // 进出场过渡状态要参与下面的绘制顺序计算（见 drawSeqs）；settingsVisible 在这里声明，
+        // playerVisible 提前到播放页状态处（恢复下层播放页要同一帧挂载，见 restoreSavedPlayerIfUncovered）。
         val settingsVisible = remember { MutableTransitionState(false) }
-        val playerVisible = remember { MutableTransitionState(false) }
 
         val overlayTopSeq = overlays.lastOrNull { !it.isActionSheet }?.seq
         // 覆盖层"仍在屏上"的最上层序号 = 活栈顶 ∪ 退场页（宿主 leavingPages 回报）。
@@ -1371,7 +1399,8 @@ class MainActivity : ComponentActivity() {
                     // 本地卡片给的是 tag 名字（hasTag() 按名字比对）。以前按 currentTab 猜，
                     // 从「我的」页打开播放列表或在播放页点 tag 时，在线 tag 会被当成地库筛选。
                     online -> {
-                        popOverlaysAbove(-1)
+                        // 去底页筛选 = 离开这一栈：不要把下层播放页翻出来挡住结果。
+                        popOverlaysAbove(-1, restorePlayer = false)
                         // 先切回「视频」tab 与视频分段，再筛：否则底部还停在「我的」/别的分段。
                         // 顺序不能反：`selectVideoSegment` 内部会 `clearSearch()`，先筛后切会被清掉。
                         currentTab = HomeTab.VIDEO
@@ -1379,7 +1408,7 @@ class MainActivity : ComponentActivity() {
                         cvm.searchByTag(tag)
                     }
                     else -> {
-                        popOverlaysAbove(-1)
+                        popOverlaysAbove(-1, restorePlayer = false)
                         vm.selectTag(tag)
                         currentTab = HomeTab.MANAGER
                     }
@@ -1781,8 +1810,10 @@ class MainActivity : ComponentActivity() {
                 .fillMaxSize()
                 .zIndex(layerZ(playerSeq.takeIf { playerOnScreen }))
                 // 唯一位移源 —— 进与出都由 playerSlide 驱动（见上面的说明）。
-                // 绘制相位读值，只有这一层每帧失效，不重组/不重排。
-                .graphicsLayer { translationX = playerSlide.value * screenWidthPx },
+                // 恢复下层播放页的挂载当帧用落位覆盖，见 playerDrawAtRest。
+                .graphicsLayer {
+                    translationX = (if (playerDrawAtRest) 0f else playerSlide.value) * screenWidthPx
+                },
             // 入场不交给 AnimatedVisibility（它只在"可见状态由 false 变 true"时播 enter，
             // 而播放页被二级页盖住时可见状态本来就是 true，不会重播）。
             // 退场同样交给 playerSlide —— enter/exit 双双 None，
