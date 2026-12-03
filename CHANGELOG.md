@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The author page's video filter is now "All" (the online list, the default) or "Local"; the separate mixed local/online view is gone. A local-only author still sees local videos under "All" instead of an empty page.
+
 - Automatic update checks and their frequency now share one card: the switch alone turns checking off, and the launch/daily/weekly choices expand below it with the same animation as other collapsible settings.
 
 - Local video actions now use one four-action sheet from both the library card long-press and the player's "More" button: match iwara ID, check file integrity, remove from the library, and delete permanently. The sheet uses single-line actions with no subtitles, and a pure online video no longer shows the button.
