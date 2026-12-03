@@ -44,3 +44,23 @@ fun authorNavPlan(
     val closesPlayer = showingPlayer && playerSeq > overlays[index].seq
     return AuthorNavPlan.PopTo(index, closesPlayer)
 }
+
+/**
+ * 播放页是否被覆盖层栈里的页面盖住（播放页序号更小）。
+ *
+ * 命中时从该页面打开新视频不能复用底下那个播放页：否则它只是被"揭开"（从让位位置滑回），
+ * 原视频被换掉，上层关掉后也回不到原来的播放页。宿主应先把当前播放页快照成下层。
+ */
+fun playerHiddenBehindOverlay(
+    overlays: List<OverlayEntry>,
+    playerSeq: Long,
+    showingPlayer: Boolean
+): Boolean {
+    if (!showingPlayer) return false
+    val topSeq = overlays.lastOrNull { !it.isActionSheet }?.seq ?: return false
+    return topSeq > playerSeq
+}
+
+/** 覆盖层已弹到没有更高序号页面盖着快照播放页时，才把它按原层序恢复到下面。 */
+fun savedPlayerUncovered(overlays: List<OverlayEntry>, savedSeq: Long): Boolean =
+    overlays.none { !it.isActionSheet && it.seq > savedSeq }

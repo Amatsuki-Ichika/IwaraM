@@ -11,6 +11,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
@@ -145,6 +146,11 @@ fun PlayerScreen(
      * （按钮/返回键关闭不会回调，退场走默认规格）。
      */
     onBackReleased: (Float, Float) -> Unit = { _, _ -> },
+    /**
+     * 播放进度采样（毫秒，400ms/暂停时各一拍）。
+     * 宿主在"播放页被作者页等盖住时点开新视频"前用它快照旧视频的续播位置。
+     */
+    onPlaybackPosition: (Long) -> Unit = {},
     /** 进出场动画是否正在播（宿主 visibleState 下发）：动画中圆角可见，静止后收成直角。 */
     pageAnimating: Boolean = false,
     onSelectAuthor: (String) -> Unit = {},
@@ -353,9 +359,13 @@ fun PlayerScreen(
     //   和下面的 derivedStateOf 里读；在组合相位裸读会让 320ms 让位动画每帧重组整页播放页。
     // 让位量用固定 dp（[COVER_SHIFT_DP]，条目卡首字恰被屏缘盖住的口径）。
     val coverShiftPx = with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
+    // 重新打开（entryToken 变化）的第一帧直接落位：被盖页的让位偏移若停在 1，
+    // 会和新页的滑入叠成"从左侧归位"的怪动作；首帧 snap，之后的被盖/揭开才播 tween。
+    var coverPlaced by remember(entryToken) { mutableStateOf(false) }
+    SideEffect { coverPlaced = true }
     val coverAnim = animateFloatAsState(
         targetValue = if (covered) 1f else 0f,
-        animationSpec = tween(COVER_MOTION_MS, easing = FastOutSlowInEasing),
+        animationSpec = if (coverPlaced) tween(COVER_MOTION_MS, easing = FastOutSlowInEasing) else snap(),
         label = "playerCover"
     )
     // 圆角自适应：动画中/跟手中/被盖让位中弧线可见（四角裁屏幕物理圆角），静止铺满收成实心直角。
@@ -423,6 +433,7 @@ fun PlayerScreen(
     // 续播起点同样经 rememberUpdatedState 读 —— 装片 effect 未把它列入
     //   key，lambda 捕获的是组合那刻的值（本页每次打开都新建组合，实际不会命中，但保持一致）。
     val currentStartPositionMs by rememberUpdatedState(startPositionMs)
+    val currentOnPlaybackPosition by rememberUpdatedState(onPlaybackPosition)
     // 当前实例装着的片属于哪个视频（watchHistoryKey 口径；按 playerEpoch 归零）。
     //   换代前用它判断"是不是同一部片"：同片换代（换清晰度/重试重装/切模型/错误恢复）
     //   要精确续播；换了视频（推荐互切）则从续播起点（通常 0）起播。
@@ -869,6 +880,8 @@ fun PlayerScreen(
             if (d > 0) durationMs = d
             if (!isSeeking) {
                 positionMs = player.safePositionMs()
+                // 给宿主一份进度：被覆盖层盖住时点开新视频，用它快照旧视频的续播位置。
+                currentOnPlaybackPosition(positionMs)
             }
             // 顺带把"画幅是否横向"同步到状态 —— 全屏「智能识别」方向以它兜底
             //   （`onVideoSizeChanged` 在部分设备上不回调，见上方的兜底注释）。
