@@ -128,11 +128,10 @@ internal enum class ProfileSegment(val labelZh: String, val labelEn: String) {
     val label: String get() = tr(labelZh, labelEn)
 }
 
-/** 「视频」栏来源筛选选项（默认全部）。 */
+/** 「视频」栏来源筛选选项（默认「全部」= 在线列表）。 */
 internal val SOURCE_FILTERS = listOf(
-    SortOption("全部", "全部", "All"),
-    SortOption("在线", "在线", "Online"),
-    SortOption("本地", "本地", "Local")
+    SortOption(SOURCE_ALL, "全部", "All"),
+    SortOption(SOURCE_LOCAL, "本地", "Local")
 )
 
 /**
@@ -179,8 +178,8 @@ fun ProfileOverlay(
     var followError by remember { mutableStateOf<String?>(null) }
     var segment by remember { mutableStateOf(ProfileSegment.VIDEOS) }
     var sort by remember { mutableStateOf("date") }
-    // 「视频」栏内容来源筛选 —— 全部（默认，本地+在线穿插）/ 在线 / 本地。
-    var sourceFilter by remember { mutableStateOf("全部") }
+    // 「视频」栏内容来源筛选 —— 全部（默认，在线列表）/ 本地。
+    var sourceFilter by remember { mutableStateOf(SOURCE_ALL) }
 
     var videos by remember { mutableStateOf(PagedState<IwaraVideoItem>()) }
     var images by remember { mutableStateOf(PagedState<IwaraImageItem>()) }
@@ -722,7 +721,6 @@ fun ProfileOverlay(
                         state = videos,
                         onlineState = onlineState,
                         sourceFilter = sourceFilter,
-                        sort = sort,
                         gridState = videosGridState,
                         header = headerItem,
                         actions = actions,
@@ -861,20 +859,6 @@ fun ProfileOverlay(
 }
 
 /**
- * 作者页「视频」栏。
- *
- * **不论从本地还是在线进入都是同一个状态**：
- * 1. 首帧渲染本地视频（零网络）；
- * 2. 在线数据返回后按 [AuthorRows.mergeAll] 重排行序：主干恒等于在线顺序，命中的位置**就地把
- *    在线卡换成本地版本**（点击即本地播放、卡片带「本地」标签），placement 动画滑过去；
- * 3. 未匹配的本地按自己留存的发布日期插进主干，**时间未知的排到最后**（旧实现回落到"导入时间"
- *    ⇒ 本地全堆在上面）；
- * 4. 所有行共用 `Modifier.animateItem()` —— 插入/移位/收尾全程动画。
- *
- * 头部（[header]）是**通栏首 item**：里面是"作者信息 + 等高的吸顶块占位"，所以整页只有一条滚动链；
- * 药丸栏由页面层的吸顶块负责，网格里看不到它，也就不会重影。
- */
-/**
  * 作者页的全局筛选取键：本地行按 `tagsCsv`，在线行按 `tag.id`
  * （与本地库 / 其它在线列表用同一套规则，见 data/GlobalFilter.kt）。
  */
@@ -883,13 +867,21 @@ private fun authorRowKeys(row: AuthorVideoRow): Pair<String, List<String>?> = wh
     is AuthorVideoRow.OnlineV -> videoKeys(row.item)
 }
 
+/**
+ * 作者页「视频」栏。
+ *
+ * 「全部」（默认）展示在线列表；纯本地作者没有在线标识时回退到本地，不会打开就是空页。
+ * 「本地」只展示本地视频。所有行共用 `Modifier.animateItem()`。
+ *
+ * 头部（[header]）是**通栏首 item**：里面是"作者信息 + 等高的吸顶块占位"，所以整页只有一条滚动链；
+ * 药丸栏由页面层的吸顶块负责，网格里看不到它，也就不会重影。
+ */
 @Composable
 private fun AuthorVideosGrid(
     localVideos: List<VideoEntity>,
     state: PagedState<IwaraVideoItem>,
     onlineState: OnlineState,
     sourceFilter: String,
-    sort: String,
     gridState: LazyGridState,
     header: @Composable () -> Unit,
     actions: IwaraNavActions,
@@ -908,35 +900,35 @@ private fun AuthorVideosGrid(
 ) {
     val onlineReady = onlineState == OnlineState.READY
 
-    // ---- 行合并（穿插核心，纯函数在 AuthorRows.kt，有单测）----
-    // 合并挪到后台线程 —— 每次翻页换列表不在主线程重排整份 rows。
-    val rows by produceState(emptyList<AuthorVideoRow>(), sourceFilter, sort, localVideos, state.items) {
+    // ---- 来源筛选（纯函数在 AuthorRows.kt，有单测）----
+    // 换列表挪到后台线程 —— 每次翻页不在主线程重排整份 rows。
+    val rows by produceState(
+        emptyList<AuthorVideoRow>(),
+        sourceFilter,
+        localVideos,
+        state.items,
+        onlineState
+    ) {
         value = withContext(Dispatchers.Default) {
-            when (sourceFilter) {
-                "本地" -> localVideos.map { AuthorVideoRow.LocalV(it) }
-                "在线" -> state.items.map { AuthorVideoRow.OnlineV(it) }
-                else -> AuthorRows.mergeAll(
-                    online = state.items,
-                    local = localVideos,
-                    chronological = sort == "date"
-                )
-            }
+            authorRowsFor(
+                source = sourceFilter,
+                online = state.items,
+                local = localVideos,
+                onlineAvailable = onlineState != OnlineState.UNAVAILABLE
+            )
         }
     }
 
-    // 全局筛选器：作者页也是"内容列表" ⇒ 合并之后再过最后一道。
-    //   注意分工：`rows`（原始）继续负责"要不要继续拉下一页 / 过渡提示"的判据，
+    // 全局筛选器：作者页也是"内容列表" ⇒ 来源筛选之后再过最后一道。
+    //   注意分工：`rows`（原始）继续负责"要不要继续拉下一页"的判据，
     //   `shownRows` 只负责渲染 —— 否则被筛空时翻页判据会误判。
     // 订阅列表消费端的防抖视图（打字期间不重算）。
     val filter by GlobalFilterHolder.listState.collectAsStateWithLifecycle()
     val shownRows = remember(rows, filter) { rows.filterBy(filter, ::authorRowKeys) }
     // LazyGrid 的 key 必须全列表唯一：页拼接已用 appendDistinct 去重，这里再兜一层，
-    // 覆盖本地/在线合并后仍可能出现的内容重复；重复 key 会让整个网格抛异常。
+    // 覆盖分页响应里仍可能出现的内容重复；重复 key 会让整个网格抛异常。
     val shownKeys = remember(shownRows) { uniqueLazyKeys(shownRows) { it.key } }
 
-    // 在线还在路上、而本地已经铺满屏幕 → 底部挂一条过渡提示（仅"全部"模式）。
-    val showOnlineHint = sourceFilter != "本地" && onlineReady && localVideos.isNotEmpty() &&
-        state.items.isEmpty() && state.error == null && !(state.loaded && state.end)
     val scope = rememberCoroutineScope()
     val showTop by remember {
         derivedStateOf { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0 }
@@ -948,7 +940,7 @@ private fun AuthorVideosGrid(
     //   真正驱动重算的是 `gridState.layoutInfo`。
     val shouldLoadMore by remember(rows.size, state.loading, state.end, state.items.size, sourceFilter, onlineReady) {
         derivedStateOf {
-            if (sourceFilter == "本地" || !onlineReady) return@derivedStateOf false
+            if (sourceFilter == SOURCE_LOCAL || !onlineReady) return@derivedStateOf false
             if (rows.isEmpty() || state.loading || state.end) return@derivedStateOf false
             val info = gridState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
@@ -995,13 +987,13 @@ private fun AuthorVideosGrid(
                                     ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (onlineReady && sourceFilter != "本地" && !state.end) {
+                                if (onlineReady && sourceFilter != SOURCE_LOCAL && !state.end) {
                                     TextButton(onClick = onLoadMore) { Text(tr("继续加载", "Load more")) }
                                 }
                             }
                         } else {
                             when {
-                                sourceFilter == "本地" -> Text(
+                                sourceFilter == SOURCE_LOCAL -> Text(
                                     tr("暂无本地视频", "No local videos yet"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1018,8 +1010,7 @@ private fun AuthorVideosGrid(
                     }
                 }
             } else {
-                // 单一 items 块：本地/在线混排，全部带 animateItem —— 在线到达时命中的本地行
-                //   以 placement 动画滑到自己的在线位置、在线行淡入补位。
+                // 单一 items 块：当前筛选的行，全部带 animateItem —— 翻页时新行淡入。
                 itemsIndexed(shownRows, key = { index, _ -> shownKeys[index] }) { index, row ->
                     Box(Modifier.animateItem()) {
                         when (row) {
@@ -1029,32 +1020,15 @@ private fun AuthorVideosGrid(
                                 onTagClick = { actions.openTagVideos(it, false) },
                                 showTags = true,
                                 // 与在线条目共用同一个设置开关（组件内部还会再判 rating 是否真为 ecchi）。
-                                showR18Tag = LocalShowR18Tag.current,
-                                // 本地/在线穿插混排，本地卡片必须有「本地」标签可辨。
-                                showLocalBadge = true
+                                showR18Tag = LocalShowR18Tag.current
                             )
                             is AuthorVideoRow.OnlineV -> OnlineVideoCard(row.item, actions)
                         }
                     }
                 }
 
-                if (showOnlineHint) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "__online_hint__") {
-                        Box(
-                            Modifier.fillMaxWidth().padding(vertical = 14.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                tr("正在加载在线…", "Loading online content…"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
                 // 纯本地作者（没有 UUID）不发在线请求 → 也就没有"加载更多"可言；「本地」筛选同理。
-                if (onlineReady && sourceFilter != "本地") {
+                if (onlineReady && sourceFilter != SOURCE_LOCAL) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "__footer__") {
                         PagedFooter(state, onLoadMore, onRetry)
                     }

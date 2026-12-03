@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The author page's video filter is now "All" (the online list, the default) or "Local"; the separate mixed local/online view is gone. A local-only author still sees local videos under "All" instead of an empty page.
+
 - The orange and teal light-theme primaries are slightly darker so their text and filled buttons meet WCAG AA contrast; the other palettes are unchanged.
 
 - Playlist and comment changes always use the primary API domain, so they no longer report success when the secondary host silently ignores the request.
