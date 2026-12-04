@@ -1294,7 +1294,9 @@ class MainActivity : ComponentActivity() {
         /** 被更新的一层盖住 → 与栈内被盖页一样让位（左移 15% + 压暗 + 收圆角）。
          *  让位进度由**各页自己**用 animateFloatAsState 补间（声明式：目标值唯一决定终态，
          *  不可能停在半路）—— 语义与覆盖层栈内被盖页完全一致，时长同 COVER_MOTION_MS。 */
-        val overlayCovered = overlayTopSeq != null && visibleSeqs.any { it > overlayTopSeq }
+        // 被设置页（同一套"卡片让位"语义）盖住时栈顶页照常让位；播放页不参与：
+        // 它是全屏页，滑入/滑出时让作者页自己左移再弹回，正是"进入第二个播放页/退回"时的闪动来源。
+        val overlayCovered = overlayTopSeq != null && showingSettings && settingsSeq > overlayTopSeq
         val settingsCovered = showingSettings && visibleSeqs.any { it > settingsSeq }
         val playerCovered = showingPlayer && visibleSeqs.any { it > playerSeq }
 
