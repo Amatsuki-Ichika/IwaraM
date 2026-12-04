@@ -71,7 +71,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -873,12 +872,6 @@ class MainActivity : ComponentActivity() {
         // 入场由 playerSeq 触发：每次打开都分配新层号，包括"覆盖层上面再叠一层播放页"。
         LaunchedEffect(playerSeq, showingPlayer) {
             if (!showingPlayer) return@LaunchedEffect
-            // 新页先用 playerDrawShift 呈现至少一帧，再开始补间：播放页组合与装片较重，
-            // 若动画和首个呈现帧同时开始，主线程阻塞后第一个画面就会出现在半程位置（"跳进来"）。
-            if (playerDrawShift != null) {
-                withFrameNanos { }
-                withFrameNanos { }
-            }
             // 重新进场：撤销"待摘页"，并从 playerEntryFrom 补间回 0
             //（全新打开从屏外滑入；恢复下层播放页时起点就是 0，原地落位）。
             playerExitPending = false
@@ -1301,9 +1294,7 @@ class MainActivity : ComponentActivity() {
         /** 被更新的一层盖住 → 与栈内被盖页一样让位（左移 15% + 压暗 + 收圆角）。
          *  让位进度由**各页自己**用 animateFloatAsState 补间（声明式：目标值唯一决定终态，
          *  不可能停在半路）—— 语义与覆盖层栈内被盖页完全一致，时长同 COVER_MOTION_MS。 */
-        // 被设置页（同一套"卡片让位"语义）盖住时栈顶页照常让位；播放页不参与：
-        // 它是全屏页，滑入/滑出时让作者页自己左移再弹回，正是"进入第二个播放页/退回"时的闪动来源。
-        val overlayCovered = overlayTopSeq != null && showingSettings && settingsSeq > overlayTopSeq
+        val overlayCovered = overlayTopSeq != null && visibleSeqs.any { it > overlayTopSeq }
         val settingsCovered = showingSettings && visibleSeqs.any { it > settingsSeq }
         val playerCovered = showingPlayer && visibleSeqs.any { it > playerSeq }
 
