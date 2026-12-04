@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- During a predictive-back swipe, the page underneath the dragged player or author page now follows the finger instead of staying shifted and dimmed until release.
+
 - Opening a video from an author page that sits above the player now stacks a new player page on top instead of re-using the covered one: it enters from the right like any page, and closing it and the author page returns to the previous video at its saved position.
 
 - The file-integrity check no longer deletes videos imported into the library. It verifies only files it can confirm this app downloaded; an imported file, or one whose download record cannot be confirmed, is reported as unverifiable and left untouched, while a damaged download is still replaced once.

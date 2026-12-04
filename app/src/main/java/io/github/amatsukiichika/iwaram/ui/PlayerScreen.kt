@@ -9,9 +9,8 @@ import android.util.Log
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
@@ -168,6 +167,12 @@ fun PlayerScreen(
      * [COVER_DIM_ALPHA] + 四角收圆角，让位动效同 [COVER_MOTION_MS]。
      */
     covered: Boolean = false,
+    /**
+     * 上层页面正在**跟手返回**时，本页的让位进度（null = 没有跟手）。
+     * 0 = 仍被完全盖住，1 = 完全露出；拖动中各帧直接贴手，松手后从手指位置补间回 [covered] 目标。
+     * 用 lambda 提供：拖动值只在绘制/协程相位读取，不因每个手势事件重组整页。
+     */
+    coverGesture: () -> Float? = { null },
     /**
      * 是否允许本页响应系统返回手势。`PredictiveBackHandler` 是"后注册者优先"，
      * 被上层盖住时必须让出返回键，否则在作者页上按返回会把下面的播放页关掉。
@@ -359,20 +364,31 @@ fun PlayerScreen(
     //   页面带着上次冻住的位移停在屏上，表现为"边缘卡出空隙"。
     LaunchedEffect(entryToken) { backProgress = 0f }
     // 被上层盖住时的让位进度。与覆盖层栈内被盖页同款 ——
-    //   声明式补间（目标值唯一决定终态，不会停在半路），时长同 COVER_MOTION_MS。
-    // 拿 **State** 而不是 `by` 委托值 —— 它只在绘制相位（graphicsLayer / drawWithContent）
-    //   和下面的 derivedStateOf 里读；在组合相位裸读会让 320ms 让位动画每帧重组整页播放页。
+    //   Animatable + snapshotFlow：拖动中直接贴手（snapTo），松手后从手指位置补间到目标；
+    //   组合相位不读动画值，拖动时只有绘制相位失效，不重组整页播放页。
     // 让位量用固定 dp（[COVER_SHIFT_DP]，条目卡首字恰被屏缘盖住的口径）。
     val coverShiftPx = with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
-    // 重新打开（entryToken 变化）的第一帧直接落位：被盖页的让位偏移若停在 1，
-    // 会和新页的滑入叠成"从左侧归位"的怪动作；首帧 snap，之后的被盖/揭开才播 tween。
-    var coverPlaced by remember(entryToken, coverResetToken) { mutableStateOf(false) }
-    SideEffect { coverPlaced = true }
-    val coverAnim = animateFloatAsState(
-        targetValue = if (covered) 1f else 0f,
-        animationSpec = if (coverPlaced) tween(COVER_MOTION_MS, easing = FastOutSlowInEasing) else snap(),
-        label = "playerCover"
-    )
+    val coverAnim = remember { Animatable(if (covered) 1f else 0f) }
+    val coverGestureNow = rememberUpdatedState(coverGesture)
+    val coveredNow = rememberUpdatedState(covered)
+    LaunchedEffect(Unit) {
+        snapshotFlow { coverGestureNow.value() to coveredNow.value }
+            .collectLatest { (following, isCovered) ->
+                if (following != null) {
+                    // 上方页面跟手返回：本页的让位量直接贴手。
+                    coverAnim.snapTo(following)
+                } else {
+                    coverAnim.animateTo(
+                        targetValue = if (isCovered) 1f else 0f,
+                        animationSpec = tween(COVER_MOTION_MS, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
+    }
+    // 重新打开 / 被预挂载的页面被揭示：当帧直接落位，不让上一轮的让位值再补间一次。
+    LaunchedEffect(entryToken, coverResetToken) {
+        coverAnim.snapTo(coverGestureNow.value() ?: if (covered) 1f else 0f)
+    }
     // 圆角自适应：动画中/跟手中/被盖让位中弧线可见（四角裁屏幕物理圆角），静止铺满收成实心直角。
     // exposed 用 derivedStateOf —— 只在布尔翻转时重组（不要在组合相位直接读动画值）。
     //   `pageAnimating` 是普通参数，必须当 remember 的 key，否则捕获旧值。

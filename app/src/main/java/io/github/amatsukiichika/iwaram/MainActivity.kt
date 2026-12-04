@@ -1371,6 +1371,27 @@ class MainActivity : ComponentActivity() {
         val overlayCovered = overlayTopSeq != null && visibleSeqs.any { it > overlayTopSeq }
         val settingsCovered = showingSettings && visibleSeqs.any { it > settingsSeq }
         val playerCovered = showingPlayer && visibleSeqs.any { it > playerSeq }
+        // 跟手返回时"被盖住的那一层"也要贴手：
+        //   · 播放页被上层页面盖住 → 读上层的拖动进度，让播放页的让位量跟着手指回位；
+        //   · 覆盖层栈被播放页/设置页盖住 → 读外部拖动进度，交给宿主转给栈顶页。
+        // 用 remember 的 lambda 提供：拖动事件只更新手势状态，三层页面都不因它重组。
+        val playerCoverGesture: () -> Float? = remember(playerCovered) {
+            {
+                if (!playerCovered) null
+                else overlayGesture?.let { 1f - it } ?: settingsGesture?.let { 1f - it }
+            }
+        }
+        val overlayCoverGesture: () -> Float? = remember(
+            overlayCovered, showingPlayer, playerSeq, showingSettings, settingsSeq, overlayTopSeq
+        ) {
+            {
+                when {
+                    showingPlayer && overlayTopSeq != null && playerSeq > overlayTopSeq -> playerGesture
+                    showingSettings && overlayTopSeq != null && settingsSeq > overlayTopSeq -> settingsGesture
+                    else -> null
+                }
+            }
+        }
 
 
         /** 关闭播放页的唯一入口：关页 + 清播放上下文 + 作废在途解析。 */
@@ -1793,6 +1814,8 @@ class MainActivity : ComponentActivity() {
             // 覆盖层"仍在屏"的序号（含退场页），与 drawSeqs / backOwner 同源。
             modifier = Modifier.zIndex(layerZ(overlayOnScreenSeq)),
             coveredByOther = overlayCovered,
+            // 播放页/设置页正在跟手返回时，栈顶页的让位量跟着手指回位（宿主在绘制相位读取）。
+            coveredByOtherProgress = overlayCoverGesture,
             backEnabled = backTarget == BackOwner.OVERLAY,
             // 宿主回报退场页序号：退场动画播完（离开 leavingPages）后回报 null，清掉乐观记录。
             onLeavingTopSeqChange = { overlayExitSeq = it },
@@ -2194,6 +2217,8 @@ class MainActivity : ComponentActivity() {
                     startPositionMs = prs.playerStartMs,
                     // 被更新的层（后开的二级页）盖住 → 让位（左移 + 压暗 + 收圆角），并让出返回键。
                     covered = playerCovered,
+                    // 上层页面正在跟手返回时，本页的让位量同步贴手。
+                    coverGesture = playerCoverGesture,
                     backEnabled = backTarget == BackOwner.PLAYER,
                     // 地址解析失败 → 页内提示（不关页）；重试走"留在页面"的分支。
                     resolveError = prs.resolveError,
