@@ -831,19 +831,18 @@ class MainActivity : ComponentActivity() {
         /** 本次入场的位移起点：1 = 从屏外右侧滑入；0 = 原位落位（恢复下层播放页时）。 */
         var playerEntryFrom by remember { mutableFloatStateOf(1f) }
         /**
-         * 恢复下层播放页时，挂载当帧先按"已落位"绘制。
+         * 挂载/换层当帧的绘制位移覆盖（null = 读 playerSlide）。
          *
-         * playerSlide 还停在上一页的退场位置，snapTo 要等下一帧才生效；若这一帧照常读它，
-         * 退场中的上层页会让开一条缝、露出下面的主页。入场 effect 把真实位移补齐后清除本标记。
+         * 恢复下层播放页时是 0：playerSlide 还停在上一页的退场位置，而 snapTo 要等下一帧，
+         * 上层页一让开就会露出主页。叠新播放页时是 1：换层号那一帧先把新页画在屏外，
+         * 不让它在 snapTo 生效前以半程位置"跳进来"。入场 effect 补齐真实位移后清除。
          */
-        var playerDrawAtRest by remember { mutableStateOf(false) }
+        var playerDrawShift by remember { mutableStateOf<Float?>(null) }
         /**
          * 播放页挂载状态。提前到恢复函数之前声明：恢复下层播放页时要在同一帧把 targetState 置 true，
          * 否则退场中的上层页先让开、播放页晚一帧挂载，中间会闪出主页。
          */
         val playerVisible = remember { MutableTransitionState(false) }
-        /** 入场补间/定序的作用域：「覆盖层上再叠一层播放页」要先归位到屏外，再换新层号。 */
-        val playerEntryScope = rememberCoroutineScope()
         /** 下层播放页快照（见 [SavedPlayback]）；非空表示还有页面压在播放页上。 */
         var savedPlayback by remember { mutableStateOf<SavedPlayback?>(null) }
         /** 播放页最后一次采样到的进度：快照下层播放页时作为续播起点。 */
@@ -872,11 +871,7 @@ class MainActivity : ComponentActivity() {
         val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
         // 入场由 playerSeq 触发：每次打开都分配新层号，包括"覆盖层上面再叠一层播放页"。
         LaunchedEffect(playerSeq, showingPlayer) {
-            if (!showingPlayer) {
-                // 恢复下层播放页的当帧就被关掉：撤掉落位覆盖，退场按真实位移走。
-                playerDrawAtRest = false
-                return@LaunchedEffect
-            }
+            if (!showingPlayer) return@LaunchedEffect
             // 重新进场：撤销"待摘页"，并从 playerEntryFrom 补间回 0
             //（全新打开从屏外滑入；恢复下层播放页时起点就是 0，原地落位）。
             playerExitPending = false
@@ -885,7 +880,7 @@ class MainActivity : ComponentActivity() {
                 // 已在起点就不要再 snap：snapTo 会多等一帧，入场比被盖页的左移晚一帧会露出主页。
                 if (playerSlide.value != playerEntryFrom) playerSlide.snapTo(playerEntryFrom)
                 // 真实位移已与"落位"一致，撤掉挂载当帧的绘制覆盖。
-                playerDrawAtRest = false
+                playerDrawShift = null
                 playerSlide.animateTo(0f, tween(PAGE_SLIDE_MS, easing = FastOutSlowInEasing))
                 // 正常收敛后兜底归位（幂等；被打断时走不到这里，交给下一次 effect 续跑）。
                 playerSlide.snapTo(0f)
@@ -898,6 +893,11 @@ class MainActivity : ComponentActivity() {
         // 退场单独一条：入场 effect 在关闭时也会重跑（上面的早退），不能把退场逻辑塞进去。
         LaunchedEffect(showingPlayer) {
             if (showingPlayer || !playerExitPending) return@LaunchedEffect
+            // 入场还没补齐真实位移就被关掉：先把 Animatable 落到覆盖值，退场才能从同一位置接着滑。
+            playerDrawShift?.let { shift ->
+                playerSlide.snapTo(shift)
+                playerDrawShift = null
+            }
             playerSliding = true
             try {
                 // 手势松手 → 带动量退场：页内跟手位移（backProgress）冻在松手位置，
@@ -971,7 +971,7 @@ class MainActivity : ComponentActivity() {
             playerEntryFrom = 0f
             // playerSlide 还停在上一页的退场位置（= 屏外右），而 snapTo 是挂起函数、要等下一帧。
             // 恢复页必须**当帧**以落位状态挂载：退场中的上层页正在往右让开，晚一帧就会露出主页。
-            playerDrawAtRest = true
+            playerDrawShift = 0f
             playerEntrySettled = true
             playerBackMomentum = null
             // 同一帧挂载：不等 SideEffect 下发（那会晚一帧，退场页让开时露出主页）。
@@ -1052,16 +1052,14 @@ class MainActivity : ComponentActivity() {
             // 上一次手势的退场动量已消费/失效，开新页必须清掉。
             playerBackMomentum = null
             // 正常打开/换片按真实位移绘制（恢复下层播放页时才会临时置位）。
-            playerDrawAtRest = false
+            playerDrawShift = null
             if (playerHiddenBehindOverlay(overlays, playerSeq, showingPlayer)) {
-                // 覆盖层上再叠一层播放页：先把被盖住的旧页归位到屏外，再换新层号滑入。
+                // 覆盖层上再叠一层播放页：换新层号时先把新页画在屏外，再从右侧滑入。
                 // 不能直接复用被盖住的那一页——它会从让位位置滑回，看起来像"从左边进"。
                 playerEntryFrom = 1f
                 playerEntrySettled = false
-                playerEntryScope.launch {
-                    playerSlide.snapTo(1f)
-                    if (showingPlayer) playerSeq = nextOverlaySeq()
-                }
+                playerDrawShift = 1f
+                playerSeq = nextOverlaySeq()
                 // 新页从上层滑入（不是原位换片）：清掉上一支视频的推荐，等新推荐到达。
                 prs.relatedVideos = emptyList()
             } else {
@@ -1810,9 +1808,9 @@ class MainActivity : ComponentActivity() {
                 .fillMaxSize()
                 .zIndex(layerZ(playerSeq.takeIf { playerOnScreen }))
                 // 唯一位移源 —— 进与出都由 playerSlide 驱动（见上面的说明）。
-                // 恢复下层播放页的挂载当帧用落位覆盖，见 playerDrawAtRest。
+                // 挂载/换层当帧用 playerDrawShift 覆盖，见其声明处的说明。
                 .graphicsLayer {
-                    translationX = (if (playerDrawAtRest) 0f else playerSlide.value) * screenWidthPx
+                    translationX = (playerDrawShift ?: playerSlide.value) * screenWidthPx
                 },
             // 入场不交给 AnimatedVisibility（它只在"可见状态由 false 变 true"时播 enter，
             // 而播放页被二级页盖住时可见状态本来就是 true，不会重播）。
