@@ -875,6 +875,8 @@ class MainActivity : ComponentActivity() {
         var playerStayOffScreen by remember { mutableStateOf(false) }
         /** 预挂载落位令：递增让入场 effect 把页面 snap 到 0。 */
         var playerRevealToken by remember { mutableLongStateOf(0L) }
+        /** 覆盖层上叠新播放页的定序协程：先把真实位移归到屏外，再换层号。 */
+        val playerEntryScope = rememberCoroutineScope()
 
         /**
          * 打开新视频前快照正被覆盖层盖住的播放页。
@@ -1128,12 +1130,16 @@ class MainActivity : ComponentActivity() {
             playerStayOffScreen = false
             restoreSavedAfterExit = false
             if (playerHiddenBehindOverlay(overlays, playerSeq, showingPlayer)) {
-                // 覆盖层上再叠一层播放页：换新层号时先把新页画在屏外，再从右侧滑入。
-                // 不能直接复用被盖住的那一页——它会从让位位置滑回，看起来像"从左边进"。
+                // 覆盖层上再叠一层播放页：先把真实位移归位到屏外（此时还在作者页下面，不可见），
+                // 再换层号。入场 effect 因此能跳过 snapTo、与作者页的让位同时开始 ——
+                // 否则页面会先以旧位移闪入一点，再被 snap 回边缘重新滑入。
                 playerEntryFrom = 1f
                 playerEntrySettled = false
                 playerDrawShift = 1f
-                playerSeq = nextOverlaySeq()
+                playerEntryScope.launch {
+                    playerSlide.snapTo(1f)
+                    if (showingPlayer) playerSeq = nextOverlaySeq()
+                }
                 // 新页从上层滑入（不是原位换片）：清掉上一支视频的推荐，等新推荐到达。
                 prs.relatedVideos = emptyList()
             } else {
