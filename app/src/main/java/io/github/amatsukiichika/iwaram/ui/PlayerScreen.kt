@@ -130,6 +130,11 @@ fun PlayerScreen(
      */
     entryToken: Long = 0L,
     /**
+     * 让位偏移的重置令牌：预挂载的播放页被揭示（作者页关掉）时递增，
+     * 让它当帧从让位偏移落回 0，而不是在揭示过程中再补间一段位移。
+     */
+    coverResetToken: Long = 0L,
+    /**
      * 入场滑动是否已落位（宿主在 320ms 滑入补间结束后置 true）。
      *
      * false 时本页**不挂视频画面**：滑入期间只画视频封面遮罩，每帧只做位移；
@@ -361,7 +366,7 @@ fun PlayerScreen(
     val coverShiftPx = with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
     // 重新打开（entryToken 变化）的第一帧直接落位：被盖页的让位偏移若停在 1，
     // 会和新页的滑入叠成"从左侧归位"的怪动作；首帧 snap，之后的被盖/揭开才播 tween。
-    var coverPlaced by remember(entryToken) { mutableStateOf(false) }
+    var coverPlaced by remember(entryToken, coverResetToken) { mutableStateOf(false) }
     SideEffect { coverPlaced = true }
     val coverAnim = animateFloatAsState(
         targetValue = if (covered) 1f else 0f,
