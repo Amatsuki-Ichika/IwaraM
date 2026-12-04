@@ -71,6 +71,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -872,6 +873,12 @@ class MainActivity : ComponentActivity() {
         // 入场由 playerSeq 触发：每次打开都分配新层号，包括"覆盖层上面再叠一层播放页"。
         LaunchedEffect(playerSeq, showingPlayer) {
             if (!showingPlayer) return@LaunchedEffect
+            // 新页先用 playerDrawShift 呈现至少一帧，再开始补间：播放页组合与装片较重，
+            // 若动画和首个呈现帧同时开始，主线程阻塞后第一个画面就会出现在半程位置（"跳进来"）。
+            if (playerDrawShift != null) {
+                withFrameNanos { }
+                withFrameNanos { }
+            }
             // 重新进场：撤销"待摘页"，并从 playerEntryFrom 补间回 0
             //（全新打开从屏外滑入；恢复下层播放页时起点就是 0，原地落位）。
             playerExitPending = false
