@@ -9,8 +9,8 @@ import android.util.Log
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
@@ -145,6 +145,11 @@ fun PlayerScreen(
      * （按钮/返回键关闭不会回调，退场走默认规格）。
      */
     onBackReleased: (Float, Float) -> Unit = { _, _ -> },
+    /**
+     * 播放进度采样（毫秒，400ms/暂停时各一拍）。
+     * 宿主在"播放页被作者页等盖住时点开新视频"前用它快照旧视频的续播位置。
+     */
+    onPlaybackPosition: (Long) -> Unit = {},
     /** 进出场动画是否正在播（宿主 visibleState 下发）：动画中圆角可见，静止后收成直角。 */
     pageAnimating: Boolean = false,
     onSelectAuthor: (String) -> Unit = {},
@@ -157,6 +162,12 @@ fun PlayerScreen(
      * [COVER_DIM_ALPHA] + 四角收圆角，让位动效同 [COVER_MOTION_MS]。
      */
     covered: Boolean = false,
+    /**
+     * 上层页面正在**跟手返回**时，本页的让位进度（null = 没有跟手）。
+     * 0 = 仍被完全盖住，1 = 完全露出；拖动中各帧直接贴手，松手后从手指位置补间回 [covered] 目标。
+     * 用 lambda 提供：拖动值只在绘制/协程相位读取，不因每个手势事件重组整页。
+     */
+    coverGesture: () -> Float? = { null },
     /**
      * 是否允许本页响应系统返回手势。`PredictiveBackHandler` 是"后注册者优先"，
      * 被上层盖住时必须让出返回键，否则在作者页上按返回会把下面的播放页关掉。
@@ -342,26 +353,39 @@ fun PlayerScreen(
     }
 
     // 预测式返回：拖动进度 0..1，驱动内容右滑露出主界面。
-    var backProgress by remember { mutableFloatStateOf(0f) }
-    // 每次"重新打开本页"都把跟手残留清零。
-    //   正常路径下这里本来就是 0（首次组合），只有"退场被打断后重进"时它才是脏数据 ——
-    //   页面带着上次冻住的位移停在屏上，表现为"边缘卡出空隙"。
-    LaunchedEffect(entryToken) { backProgress = 0f }
+    //   按 [entryToken] 重建：重新打开本页时跟手残留必须当帧归零。
+    //   若改用 LaunchedEffect 复位，它要到首帧绘制之后才跑，首帧会带着上一轮的位移闪一下。
+    var backProgress by remember(entryToken) { mutableFloatStateOf(0f) }
     // 被上层盖住时的让位进度。与覆盖层栈内被盖页同款 ——
-    //   声明式补间（目标值唯一决定终态，不会停在半路），时长同 COVER_MOTION_MS。
-    // 拿 **State** 而不是 `by` 委托值 —— 它只在绘制相位（graphicsLayer / drawWithContent）
-    //   和下面的 derivedStateOf 里读；在组合相位裸读会让 320ms 让位动画每帧重组整页播放页。
+    //   Animatable + snapshotFlow：拖动中直接贴手（snapTo），松手后从手指位置补间到目标；
+    //   组合相位不读动画值，拖动时只有绘制相位失效，不重组整页播放页。
     // 让位量用固定 dp（[COVER_SHIFT_DP]，条目卡首字恰被屏缘盖住的口径）。
     val coverShiftPx = with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
-    val coverAnim = animateFloatAsState(
-        targetValue = if (covered) 1f else 0f,
-        animationSpec = tween(COVER_MOTION_MS, easing = FastOutSlowInEasing),
-        label = "playerCover"
-    )
+    // 同样按 [entryToken] 重建：新页入场时上一轮的让位量（被上层盖住时的左移）必须当帧清零。
+    //   否则入场首帧 = 宿主屏外位移 - 让位位移，页面会先露出一条边再滑入（"闪入一点"）。
+    val coverAnim = remember(entryToken) { Animatable(if (covered) 1f else 0f) }
+    val coverGestureNow = rememberUpdatedState(coverGesture)
+    val coveredNow = rememberUpdatedState(covered)
+    LaunchedEffect(entryToken) {
+        snapshotFlow { coverGestureNow.value() to coveredNow.value }
+            .collectLatest { (following, isCovered) ->
+                if (following != null) {
+                    // 上方页面跟手返回：本页的让位量直接贴手。
+                    coverAnim.snapTo(following)
+                } else {
+                    coverAnim.animateTo(
+                        targetValue = if (isCovered) 1f else 0f,
+                        animationSpec = tween(COVER_MOTION_MS, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
+    }
     // 圆角自适应：动画中/跟手中/被盖让位中弧线可见（四角裁屏幕物理圆角），静止铺满收成实心直角。
     // exposed 用 derivedStateOf —— 只在布尔翻转时重组（不要在组合相位直接读动画值）。
     //   `pageAnimating` 是普通参数，必须当 remember 的 key，否则捕获旧值。
-    val pageExposed = remember(pageAnimating) {
+    //   `entryToken` 也是 key：backProgress/coverAnim 按它重建，派生状态必须捕获重建后的实例，
+    //   否则永远读着第一轮的那个值，重进后让位/跟手时圆角不会出现（页面按直角矩形绘制）。
+    val pageExposed = remember(pageAnimating, entryToken) {
         derivedStateOf { pageAnimating || backProgress > 0f || coverAnim.value > 0f }
     }.value
     val pageShape = rememberAdaptivePageShape(exposed = pageExposed)
@@ -423,6 +447,7 @@ fun PlayerScreen(
     // 续播起点同样经 rememberUpdatedState 读 —— 装片 effect 未把它列入
     //   key，lambda 捕获的是组合那刻的值（本页每次打开都新建组合，实际不会命中，但保持一致）。
     val currentStartPositionMs by rememberUpdatedState(startPositionMs)
+    val currentOnPlaybackPosition by rememberUpdatedState(onPlaybackPosition)
     // 当前实例装着的片属于哪个视频（watchHistoryKey 口径；按 playerEpoch 归零）。
     //   换代前用它判断"是不是同一部片"：同片换代（换清晰度/重试重装/切模型/错误恢复）
     //   要精确续播；换了视频（推荐互切）则从续播起点（通常 0）起播。
@@ -869,6 +894,8 @@ fun PlayerScreen(
             if (d > 0) durationMs = d
             if (!isSeeking) {
                 positionMs = player.safePositionMs()
+                // 给宿主一份进度：被覆盖层盖住时点开新视频，用它快照旧视频的续播位置。
+                currentOnPlaybackPosition(positionMs)
             }
             // 顺带把"画幅是否横向"同步到状态 —— 全屏「智能识别」方向以它兜底
             //   （`onVideoSizeChanged` 在部分设备上不回调，见上方的兜底注释）。

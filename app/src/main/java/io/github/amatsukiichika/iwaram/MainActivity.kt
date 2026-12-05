@@ -60,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -174,6 +175,8 @@ import io.github.amatsukiichika.iwaram.ui.browse.IwaraMeScreen
 import io.github.amatsukiichika.iwaram.ui.browse.profileRevertIndex
 import io.github.amatsukiichika.iwaram.ui.browse.authorNavPlan
 import io.github.amatsukiichika.iwaram.ui.browse.AuthorNavPlan
+import io.github.amatsukiichika.iwaram.ui.browse.playerHiddenBehindOverlay
+import io.github.amatsukiichika.iwaram.ui.browse.savedPlayerUncovered
 import io.github.amatsukiichika.iwaram.ui.browse.Segment
 import io.github.amatsukiichika.iwaram.ui.browse.IwaraNavActions
 import io.github.amatsukiichika.iwaram.ui.browse.IwaraOverlay
@@ -265,6 +268,14 @@ private class PlayerResolutionState(
     /** MainContent 注入：打开播放页（层序 / 动画归它管）。 */
     lateinit var onOpenPlayer: (Long) -> Unit
 
+    /**
+     * MainContent 注入：换片覆盖当前播放上下文**之前**调用。
+     *
+     * 播放页正被覆盖层盖住时，宿主在这里把它快照成下层（见 SavedPlayback），
+     * 上层页面关掉后再恢复；否则新视频会直接复用并"揭开"底下那一页。
+     */
+    lateinit var onBeforeNewPlayback: () -> Unit
+
     fun startResolve(item: IwaraVideoItem, closeOnFailure: Boolean) {
         resolveGen++
         val gen = resolveGen
@@ -294,6 +305,8 @@ private class PlayerResolutionState(
      * [startMs] = 观看历史的续播起点（普通入口走默认 0）。
      */
     fun resolveAndPlay(item: IwaraVideoItem, startMs: Long = 0L) {
+        // 播放页可能正被作者页等覆盖层盖住：先让宿主快照它，避免新视频复用底下那一页。
+        onBeforeNewPlayback()
         // 本地已有同 id 视频（下载过/关联过）时直接播本地版本，省去解析与流量。
         vm.findLocalByIwaraId(item.id)?.let { local ->
             currentVideo = local
@@ -324,6 +337,8 @@ private class PlayerResolutionState(
      * 续播起点由 [resumeStartMs] 决定（进度 ≥5s 且不足 95% 才续，否则从头）。
      */
     fun playHistoryItem(entry: WatchHistoryEntity) {
+        // 观看历史页可能压在播放页上：与 resolveAndPlay 同一快照规则。
+        onBeforeNewPlayback()
         val startMs = resumeStartMs(entry.positionMs, entry.durationMs)
         if (entry.isLocal) {
             val local = vm.findLocalByUri(entry.localUri)
@@ -360,6 +375,27 @@ private class PlayerResolutionState(
     onlineQualityName = null
     }
 }
+
+/**
+ * 覆盖层盖住播放页时保存的下层播放上下文。
+ *
+ * 播放页只有一个实例：从被盖住的那一页打开新视频时，旧上下文先快照到这里；
+ * 覆盖层全部关掉后再按原层序恢复（在线地址重新解析，本地副本直接续播）。
+ */
+private data class SavedPlayback(
+    val seq: Long,
+    val video: VideoEntity,
+    val online: IwaraVideoItem?,
+    val onlineLiked: Boolean,
+    val qualities: List<QualityOption>,
+    val qualityName: String?,
+    val related: List<IwaraVideoItem>,
+    val startMs: Long
+)
+
+/** 播放页「当前视频」标识（本地 URI + 在线 id）：换片时据此清掉上一支视频的解析错误。 */
+private fun playerShownVideoKeyOf(video: VideoEntity?, online: IwaraVideoItem?): String =
+    (video?.localUri ?: "") + "|" + (online?.id ?: "")
 
 class MainActivity : ComponentActivity() {
 
@@ -769,20 +805,268 @@ class MainActivity : ComponentActivity() {
          */
         var overlayExitSeq by remember { mutableStateOf<Long?>(null) }
 
-        fun popOverlay() {
+        // ---- 三层二级页的绘制顺序由「打开序号」决定 ----
+        // 若把层序写死（Scaffold → 压暗层 → 覆盖层栈 → 设置页 → 播放页，最后画的最上面），
+        // "在播放页里点作者"时作者页只能从播放页下面滑进来；且 PredictiveBackHandler 按
+        // 注册顺序定谁响应（后注册者优先），播放页注册得晚，在作者页上按返回实际会关掉播放页。
+        // 设置页 / 播放页各自记一个"打开序号"（与覆盖层栈共用同一个进程级计数器），
+        // 渲染时按序号给各层 `Modifier.zIndex(rank)` —— 只改绘制顺序、不动调用位置，
+        // 子树的 remember 状态不搬家。
+        var settingsSeq by remember { mutableStateOf(0L) }
+        var playerSeq by remember { mutableStateOf(0L) }
+
+        // ---- 播放页入场/退场合并成单一时序源（避免"快速退出再进入边缘卡出空隙"）----
+        // 若入场由独立的 Animatable 驱动、退场交给 AnimatedVisibility 的 slideOutHorizontally，
+        // 同一条位移就有两个主人：快速"退出→再进"时两条位移会叠加；且退场被打断时
+        // AnimatedVisibility 仍保留播放页，PlayerScreen 内部 `backProgress`（预测返回松手时
+        // 冻住的跟手位移）一直不复位，页面会带着残留位移停在屏上。
+        // 现在（与 IwaraOverlayHost 同一范式：单一时序源 + 唯一生命周期）：
+        //   · 一个 Animatable 同时管进和出（打开 → 补间到 0；关闭 → 补间到 1）；
+        //   · AnimatedVisibility 的 enter/exit 双双置 None，只保留"挂载/移除"语义；
+        //   · `playerMounted` 承担"退场动画未播完不许摘"；
+        //   · 打断 = 从当前位置直接朝新目标补间，结构上不可能叠加、不可能停在半路；
+        //   · PlayerScreen 收到 `entryToken`（每次打开都会变的 playerSeq），重进时清零 `backProgress`。
+        // 值停在 1（屏外右）时打开必然滑入；已在台前（值 = 0）时 `animateTo(0f)` 是零帧动画。
+        val playerSlide = remember { Animatable(1f) }   // 1 = 全屏外右；0 = 就位
+        /** 本次入场的位移起点：1 = 从屏外右侧滑入；0 = 原位落位（恢复下层播放页时）。 */
+        var playerEntryFrom by remember { mutableFloatStateOf(1f) }
+        /**
+         * 挂载/换层当帧的绘制位移覆盖（null = 读 playerSlide）。
+         *
+         * 恢复下层播放页时是 0：playerSlide 还停在上一页的退场位置，而 snapTo 要等下一帧，
+         * 上层页一让开就会露出主页。叠新播放页时是 1：换层号那一帧先把新页画在屏外，
+         * 不让它在 snapTo 生效前以半程位置"跳进来"。入场 effect 补齐真实位移后清除。
+         */
+        var playerDrawShift by remember { mutableStateOf<Float?>(null) }
+        /**
+         * 播放页挂载状态。提前到恢复函数之前声明：恢复下层播放页时要在同一帧把 targetState 置 true，
+         * 否则退场中的上层页先让开、播放页晚一帧挂载，中间会闪出主页。
+         */
+        val playerVisible = remember { MutableTransitionState(false) }
+        /** 下层播放页快照（见 [SavedPlayback]）；非空表示还有页面压在播放页上。 */
+        var savedPlayback by remember { mutableStateOf<SavedPlayback?>(null) }
+        /** 播放页最后一次采样到的进度：快照下层播放页时作为续播起点。 */
+        val lastPlaybackPositionMs = remember { mutableLongStateOf(0L) }
+        /**
+         * 退场动画还没播完（播完才允许把播放页从组合里摘掉）。
+         *
+         * 该"挂载"标记必须同步置位（在 [closePlayer] 里设），不能靠 `LaunchedEffect` ——
+         * `LaunchedEffect` 只在帧提交之后才跑，一旦那一帧被拖慢，页面就永远挂载不上。
+         * 因此挂载与否是一个纯派生值：`playerMounted = showingPlayer || playerExitPending`，
+         * 点下去那一帧就已经为 true。
+         */
+        var playerExitPending by remember { mutableStateOf(false) }
+        var playerSliding by remember { mutableStateOf(false) }
+        /**
+         * 入场滑动是否已落位（补间到 0 之后置 true；下一次全新打开时复位）。
+         *
+         * 播放页据此**延迟渲染视频画面**：滑入期间只画视频封面遮罩，不建 PlayerView；
+         * 落位后才挂载播放器画面，首帧出来前遮罩继续盖着，画面就绪后淡出。
+         * 这样 320ms 位移里既不含整页首组合、也不含 SurfaceView 首次 attach，
+         * 而用户看到的是"点一下 → 立刻滑入"，进入时是封面而不是黑屏或骨架壳。
+         */
+        var playerEntrySettled by remember { mutableStateOf(false) }
+        val playerMounted = showingPlayer || playerExitPending
+        // 播放页退场动画（下面的 LaunchedEffect）也要用屏宽换算"剩余距离"，声明提到它前面。
+        val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+        /** 关闭第二个播放页后是否要恢复快照：退场动画播完再执行，避免恢复页抢在退场页前面。 */
+        var restoreSavedAfterExit by remember { mutableStateOf(false) }
+        /**
+         * 恢复的快照仍被上层页面盖着。
+         *
+         * 恢复页当帧就落位挂在作者页下面（不透明，看不见），拖动作者页返回时能直接露出来；
+         * 离开这一栈（点标签回底页等）时据此把播放页收掉，而不是让它挡住底页。
+         */
+        var playerRestoredUnderOverlay by remember { mutableStateOf(false) }
+        /** 覆盖层上叠新播放页的定序协程：先把真实位移归到屏外，再换层号。 */
+        val playerEntryScope = rememberCoroutineScope()
+
+        /**
+         * 打开新视频前快照正被覆盖层盖住的播放页。
+         *
+         * 播放页只有一个实例：从盖住它的作者页点视频时，如果直接换片并把它抬到最上面，
+         * 它会从"被盖让位"的位置滑回（看起来从左侧怪异地归位），而且上层关掉后原视频已经没了。
+         * 这里先记下旧上下文，等上层页面全部关掉再按原层序恢复。
+         */
+        fun savePlayerUnderOverlay() {
+            if (savedPlayback != null) return
+            if (!playerHiddenBehindOverlay(overlays, playerSeq, showingPlayer)) return
+            val video = prs.currentVideo ?: return
+            savedPlayback = SavedPlayback(
+                seq = playerSeq,
+                video = video,
+                online = prs.currentOnline,
+                onlineLiked = prs.onlineLiked,
+                qualities = prs.onlineQualities,
+                qualityName = prs.onlineQualityName,
+                related = prs.relatedVideos,
+                startMs = lastPlaybackPositionMs.longValue
+            )
+        }
+
+        /**
+         * 把快照恢复到当前播放器。
+         *
+         * 恢复页当帧就以**落位**状态挂载：盖住它的页面不透明，页面在下面看不见，但预测式返回
+         * 拖动作者页时能跟着露出来。若改成预挂载在屏外，拖动时露出的会是主页，松手弹栈再落位，
+         * 表现为播放页"突然出现"。
+         */
+        fun applySavedPlayback(saved: SavedPlayback) {
+            savedPlayback = null
+            prs.currentVideo = saved.video
+            prs.currentOnline = saved.online
+            prs.onlineLiked = saved.onlineLiked
+            prs.onlinePlayUrl = null
+            prs.onlineQualities = saved.qualities
+            prs.onlineQualityName = saved.qualityName
+            prs.relatedVideos = saved.related
+            prs.resolveError = null
+            // 作废新视频的在途解析：迟到回调不能落到恢复后的旧片上。
+            prs.resolveGen++
+            playerShownVideoKey = playerShownVideoKeyOf(saved.video, saved.online)
+            prs.playerStartMs = saved.startMs
+            playerSeq = saved.seq
+            playerBackMomentum = null
+            playerEntrySettled = true
+            playerRestoredUnderOverlay = !savedPlayerUncovered(overlays, saved.seq)
+            playerEntryFrom = 0f
+            playerDrawShift = 0f
+            // 同一帧挂载：不等 SideEffect 下发（那会晚一帧，退场页让开时露出主页）。
+            playerVisible.targetState = true
+            showingPlayer = true
+            // 在线地址可能已过期：恢复时重新解析；本地副本直接续播。
+            val online = saved.online
+            if (online != null && saved.video.localUri.isBlank()) {
+                prs.startResolve(online, closeOnFailure = false)
+            }
+        }
+
+        /** 盖住快照播放页的页面全部弹掉后，把它恢复成下层（画在正在退场的那一页下面）。 */
+        fun restoreSavedPlayerIfUncovered() {
+            val saved = savedPlayback ?: return
+            if (!savedPlayerUncovered(overlays, saved.seq)) return
+            applySavedPlayback(saved)
+        }
+
+        /** 压着恢复页的页面全部弹掉后，它就成为普通的下层页面。 */
+        fun clearRestoredUnderOverlayIfUncovered() {
+            if (!playerRestoredUnderOverlay) return
+            if (!savedPlayerUncovered(overlays, playerSeq)) return
+            playerRestoredUnderOverlay = false
+        }
+
+        /** 离开这一栈（点标签回底页等）时收掉恢复的播放页，别让它挡住底页结果。 */
+        fun closeRestoredPlayerIfLeaving() {
+            if (!playerRestoredUnderOverlay) return
+            playerRestoredUnderOverlay = false
+            showingPlayer = false
+            playerExitPending = false
+            playerDrawShift = null
+            // 页面是在落位状态下被收掉的：把时序源归回屏外，下一次全新打开才不会先画一帧落位页。
+            playerEntryScope.launch { playerSlide.snapTo(1f) }
+            prs.clearPlayback()
+        }
+
+        // 入场由 playerSeq 触发。
+        LaunchedEffect(playerSeq, showingPlayer) {
+            if (!showingPlayer) return@LaunchedEffect
+            // 重新进场：撤销"待摘页"，并从 playerEntryFrom 补间回 0
+            //（全新打开从屏外滑入；恢复下层播放页时起点就是 0，原地落位）。
+            playerExitPending = false
+            // 只在真的有位移时标记"动画中"：恢复落位是零距离，不需要圆角变形那套过渡。
+            playerSliding = playerEntryFrom != 0f
+            try {
+                // 已在起点就不要再 snap：snapTo 会多等一帧，入场比被盖页的左移晚一帧会露出主页。
+                if (playerSlide.value != playerEntryFrom) playerSlide.snapTo(playerEntryFrom)
+                // 真实位移已与"落位"一致，撤掉挂载当帧的绘制覆盖。
+                playerDrawShift = null
+                playerSlide.animateTo(0f, tween(PAGE_SLIDE_MS, easing = FastOutSlowInEasing))
+                // 正常收敛后兜底归位（幂等；被打断时走不到这里，交给下一次 effect 续跑）。
+                playerSlide.snapTo(0f)
+            } finally {
+                playerSliding = false
+            }
+            // 落位后才允许播放页挂 PlayerView：滑入动画里每帧只剩位移。
+            playerEntrySettled = true
+        }
+        // 退场单独一条：入场 effect 在关闭时也会重跑（上面的早退），不能把退场逻辑塞进去。
+        LaunchedEffect(showingPlayer) {
+            if (showingPlayer || !playerExitPending) return@LaunchedEffect
+            // 入场还没补齐真实位移就被关掉：先把 Animatable 落到覆盖值，退场才能从同一位置接着滑。
+            playerDrawShift?.let { shift ->
+                playerSlide.snapTo(shift)
+                playerDrawShift = null
+            }
+            playerSliding = true
+            try {
+                // 手势松手 → 带动量退场：页内跟手位移（backProgress）冻在松手位置，
+                // 外层滑出只补"可见剩余距离"，时长 = 剩余距离 / 松手速度，缓动用快出慢停的
+                // LinearOutSlowIn —— FastOutSlowIn 起始斜率为 0，松手瞬间急减速再缓滑，
+                // 手感就是"顿一下"。非手势关闭（按钮/返回键）没有动量，保持原 320ms 规格。
+                val momentum = playerBackMomentum
+                playerBackMomentum = null
+                val exitSpec: AnimationSpec<Float> =
+                    if (momentum != null && momentum.velocityFrac > 0f && momentum.progress < 1f) {
+                        tween(
+                            exitDurationMs(
+                                (1f - momentum.progress) * screenWidthPx,
+                                momentum.velocityFrac * screenWidthPx,
+                                PAGE_SLIDE_MS
+                            ),
+                            easing = LinearOutSlowInEasing
+                        )
+                    } else {
+                        tween(PAGE_SLIDE_MS, easing = FastOutSlowInEasing)
+                    }
+                playerSlide.animateTo(1f, exitSpec)
+            } finally {
+                playerSliding = false
+            }
+            // 只有**正常播完**才摘页；被下一次打开打断时入场 effect 会撤销它。
+            playerExitPending = false
+            // 关闭的是"叠在作者页上面的第二个播放页"：退场播完后把下层恢复到作者页下面，
+            // 作者页一关就直接露出已就绪的页面，不再经历一次组合/装片。
+            if (restoreSavedAfterExit) {
+                restoreSavedAfterExit = false
+                savedPlayback?.let { saved -> applySavedPlayback(saved) }
+            }
+        }
+
+        /**
+         * 弹出栈顶页面。
+         *
+         * [restorePlayer] = false 用于"离开这一栈去别的页面"（例如点标签回底页筛选）：
+         * 此时不应把下层播放页翻出来盖住新页面，快照也一并丢弃。
+         */
+        fun popOverlay(restorePlayer: Boolean = true) {
             if (overlays.isNotEmpty()) {
                 val removed = overlays.removeAt(overlays.lastIndex)
                 // 页面（不是独立窗口的动作面板）弹出后还要播退场：当帧就记为"仍在屏"的最上层，
                 // 等宿主下一帧回报的话，这一帧它的 zIndex 会塌到 0（被播放页/设置页盖住）。
                 if (!removed.isActionSheet) overlayExitSeq = removed.seq
             }
+            // 同步恢复：与弹栈同一帧挂载下层播放页，避免退场页让开后闪一帧主页。
+            if (restorePlayer) {
+                restoreSavedPlayerIfUncovered()
+                clearRestoredUnderOverlayIfUncovered()
+            } else {
+                savedPlayback = null
+                closeRestoredPlayerIfLeaving()
+            }
         }
 
         /** 弹掉 [keepIndex] 之上的所有覆盖层页（[keepIndex] = -1 表示全弹）；理由同 [popOverlay]。 */
-        fun popOverlaysAbove(keepIndex: Int) {
+        fun popOverlaysAbove(keepIndex: Int, restorePlayer: Boolean = true) {
             val removed = overlays.drop(keepIndex + 1)
             while (overlays.size > keepIndex + 1) overlays.removeAt(overlays.lastIndex)
             removed.lastOrNull { !it.isActionSheet }?.let { overlayExitSeq = it.seq }
+            if (restorePlayer) {
+                restoreSavedPlayerIfUncovered()
+                clearRestoredUnderOverlayIfUncovered()
+            } else {
+                savedPlayback = null
+                closeRestoredPlayerIfLeaving()
+            }
         }
 
         /** 从动作面板进入新页面时替换面板本身，避免返回时又回到面板。 */
@@ -809,103 +1093,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // ---- 三层二级页的绘制顺序由「打开序号」决定 ----
-        // 若把层序写死（Scaffold → 压暗层 → 覆盖层栈 → 设置页 → 播放页，最后画的最上面），
-        // "在播放页里点作者"时作者页只能从播放页下面滑进来；且 PredictiveBackHandler 按
-        // 注册顺序定谁响应（后注册者优先），播放页注册得晚，在作者页上按返回实际会关掉播放页。
-        // 设置页 / 播放页各自记一个"打开序号"（与覆盖层栈共用同一个进程级计数器），
-        // 渲染时按序号给各层 `Modifier.zIndex(rank)` —— 只改绘制顺序、不动调用位置，
-        // 子树的 remember 状态不搬家。
-        var settingsSeq by remember { mutableStateOf(0L) }
-        var playerSeq by remember { mutableStateOf(0L) }
-
-        // ---- 播放页入场/退场合并成单一时序源（避免"快速退出再进入边缘卡出空隙"）----
-        // 若入场由独立的 Animatable 驱动、退场交给 AnimatedVisibility 的 slideOutHorizontally，
-        // 同一条位移就有两个主人：快速"退出→再进"时两条位移会叠加；且退场被打断时
-        // AnimatedVisibility 仍保留播放页，PlayerScreen 内部 `backProgress`（预测返回松手时
-        // 冻住的跟手位移）一直不复位，页面会带着残留位移停在屏上。
-        // 现在（与 IwaraOverlayHost 同一范式：单一时序源 + 唯一生命周期）：
-        //   · 一个 Animatable 同时管进和出（打开 → 补间到 0；关闭 → 补间到 1）；
-        //   · AnimatedVisibility 的 enter/exit 双双置 None，只保留"挂载/移除"语义；
-        //   · `playerMounted` 承担"退场动画未播完不许摘"；
-        //   · 打断 = 从当前位置直接朝新目标补间，结构上不可能叠加、不可能停在半路；
-        //   · PlayerScreen 收到 `entryToken`（每次打开都会变的 playerSeq），重进时清零 `backProgress`。
-        // 值停在 1（屏外右）时打开必然滑入；已在台前（值 = 0）时 `animateTo(0f)` 是零帧动画。
-        val playerSlide = remember { Animatable(1f) }   // 1 = 全屏外右；0 = 就位
-        /**
-         * 退场动画还没播完（播完才允许把播放页从组合里摘掉）。
-         *
-         * 该"挂载"标记必须同步置位（在 [closePlayer] 里设），不能靠 `LaunchedEffect` ——
-         * `LaunchedEffect` 只在帧提交之后才跑，一旦那一帧被拖慢，页面就永远挂载不上。
-         * 因此挂载与否是一个纯派生值：`playerMounted = showingPlayer || playerExitPending`，
-         * 点下去那一帧就已经为 true。
-         */
-        var playerExitPending by remember { mutableStateOf(false) }
-        var playerSliding by remember { mutableStateOf(false) }
-        /**
-         * 入场滑动是否已落位（补间到 0 之后置 true；下一次全新打开时复位）。
-         *
-         * 播放页据此**延迟渲染视频画面**：滑入期间只画视频封面遮罩，不建 PlayerView；
-         * 落位后才挂载播放器画面，首帧出来前遮罩继续盖着，画面就绪后淡出。
-         * 这样 320ms 位移里既不含整页首组合、也不含 SurfaceView 首次 attach，
-         * 而用户看到的是"点一下 → 立刻滑入"，进入时是封面而不是黑屏或骨架壳。
-         */
-        var playerEntrySettled by remember { mutableStateOf(false) }
-        val playerMounted = showingPlayer || playerExitPending
-        // 播放页退场动画（下面的 LaunchedEffect）也要用屏宽换算"剩余距离"，声明提到它前面。
-        val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
-        LaunchedEffect(showingPlayer) {
-            if (showingPlayer) {
-                // 重新进场：撤销"待摘页"，并把位移补间回 0（打断退场时就是从当前位置接着滑回来）。
-                playerExitPending = false
-                playerSliding = true
-                try {
-                    playerSlide.animateTo(0f, tween(PAGE_SLIDE_MS, easing = FastOutSlowInEasing))
-                    // 正常收敛后兜底归位（幂等；被打断时走不到这里，交给下一次 effect 续跑）。
-                    playerSlide.snapTo(0f)
-                } finally {
-                    playerSliding = false
-                }
-                // 落位后才允许播放页挂 PlayerView：滑入动画里每帧只剩位移。
-                playerEntrySettled = true
-            } else if (playerExitPending) {
-                playerSliding = true
-                try {
-                    // 手势松手 → 带动量退场：页内跟手位移（backProgress）冻在松手位置，
-                    // 外层滑出只补"可见剩余距离"，时长 = 剩余距离 / 松手速度，缓动用快出慢停的
-                    // LinearOutSlowIn —— FastOutSlowIn 起始斜率为 0，松手瞬间急减速再缓滑，
-                    // 手感就是"顿一下"。非手势关闭（按钮/返回键）没有动量，保持原 320ms 规格。
-                    val momentum = playerBackMomentum
-                    playerBackMomentum = null
-                    val exitSpec: AnimationSpec<Float> =
-                        if (momentum != null && momentum.velocityFrac > 0f && momentum.progress < 1f) {
-                            tween(
-                                exitDurationMs(
-                                    (1f - momentum.progress) * screenWidthPx,
-                                    momentum.velocityFrac * screenWidthPx,
-                                    PAGE_SLIDE_MS
-                                ),
-                                easing = LinearOutSlowInEasing
-                            )
-                        } else {
-                            tween(PAGE_SLIDE_MS, easing = FastOutSlowInEasing)
-                        }
-                    playerSlide.animateTo(1f, exitSpec)
-                } finally {
-                    playerSliding = false
-                }
-                // 只有**正常播完**才摘页；被下一次打开打断时上面那个分支会撤销它。
-                playerExitPending = false
-            }
-        }
-
         /** 打开播放页（必须走这里才能拿到新的层序号）。[startMs] = 观看历史续播起点（默认 0）。 */
         fun openPlayer(startMs: Long = 0L) {
             // 换片 / 全新打开时清掉上一支视频的解析错误：错误面板只属于发起解析的那一支视频。
             // 本地副本分支（resolveAndPlay 命中本地库）、相关推荐本地条目、作者页本地卡片
             // 都不经过 startResolve，不清就会把"无法播放"盖在新视频上。
             // 同时作废上一支视频的在途解析：它的迟到回调（失败时写 resolveError）不能落到新片上。
-            val videoKey = (prs.currentVideo?.localUri ?: "") + "|" + (prs.currentOnline?.id ?: "")
+            val videoKey = playerShownVideoKeyOf(prs.currentVideo, prs.currentOnline)
             if (!showingPlayer || videoKey != playerShownVideoKey) {
                 prs.resolveGen++
                 prs.resolveError = null
@@ -915,22 +1109,49 @@ class MainActivity : ComponentActivity() {
             // 引擎开关不影响"打开哪个页"——PlayerScreen 单页按引擎运行，
             // 详情区/点赞/评论/下载在 mpv 引擎下原样可用。
             DiagLog.log("Player", "点击打开播放页（startMs=$startMs）")
-            // 层序号决定绘制顺序，由这里分配；入场"要不要补"由单一时序源的值决定
-            //（值停在 1 必然滑入；值已是 0 则零帧不动）。
-            playerSeq = nextOverlaySeq()
             // 上一次手势的退场动量已消费/失效，开新页必须清掉。
             playerBackMomentum = null
-            // **全新打开**（播放页当前没挂着）不沿用上一次会话的相关推荐；
-            // 换片（showingPlayer 已 true）绝不在这里清 —— 旧推荐要保留到新推荐到达，
-            // 否则详情列表瞬间变矮，"滚回顶部"动画会被 LazyColumn 的位置钳制吃掉（见相关推荐预取处的注释）。
-            if (!showingPlayer) {
-                prs.relatedVideos = emptyList()
-                // 全新挂载 ⇒ 入场滑动期间先不挂视频画面（封面遮罩），落位后再渲染。
+            // 正常打开/换片按真实位移绘制（恢复下层播放页时才会临时置位）。
+            playerDrawShift = null
+            // 恢复的下层页面要被新视频替换；"还原页仍被盖着"的标记随之失效。
+            playerRestoredUnderOverlay = false
+            restoreSavedAfterExit = false
+            if (playerHiddenBehindOverlay(overlays, playerSeq, showingPlayer)) {
+                // 覆盖层上再叠一层播放页：先把真实位移归位到屏外（此时还在作者页下面，不可见），
+                // 再换层号。入场 effect 因此能跳过 snapTo、与作者页的让位同时开始 ——
+                // 否则页面会先以旧位移闪入一点，再被 snap 回边缘重新滑入。
+                playerEntryFrom = 1f
                 playerEntrySettled = false
+                playerDrawShift = 1f
+                playerEntryScope.launch {
+                    playerSlide.snapTo(1f)
+                    if (showingPlayer) playerSeq = nextOverlaySeq()
+                }
+                // 新页从上层滑入（不是原位换片）：清掉上一支视频的推荐，等新推荐到达。
+                prs.relatedVideos = emptyList()
+            } else {
+                playerEntryFrom = when {
+                    // 退场途中立刻重新打开：从当前位置接着滑回，不跳回屏外。
+                    !showingPlayer && playerExitPending -> playerSlide.value
+                    !showingPlayer -> 1f
+                    else -> playerSlide.value
+                }
+                // 层序号决定绘制顺序，由这里分配；入场"要不要补"由单一时序源的值决定
+                //（值停在 1 必然滑入；值已是 0 则零帧不动）。
+                playerSeq = nextOverlaySeq()
+                // **全新打开**（播放页当前没挂着）不沿用上一次会话的相关推荐；
+                // 换片（showingPlayer 已 true）绝不在这里清 —— 旧推荐要保留到新推荐到达，
+                // 否则详情列表瞬间变矮，"滚回顶部"动画会被 LazyColumn 的位置钳制吃掉（见相关推荐预取处的注释）。
+                if (!showingPlayer) {
+                    prs.relatedVideos = emptyList()
+                    // 全新挂载 ⇒ 入场滑动期间先不挂视频画面（封面遮罩），落位后再渲染。
+                    playerEntrySettled = false
+                }
             }
             showingPlayer = true
         }
         prs.onOpenPlayer = { openPlayer(it) }
+        prs.onBeforeNewPlayback = { savePlayerUnderOverlay() }
 
         /** 打开设置页（同上）。 */
         fun openSettings() {
@@ -1059,10 +1280,9 @@ class MainActivity : ComponentActivity() {
         // 三层的绘制顺序 = 各自"打开序号"的大小（大的画在上面），序号取自同一个进程级计数器，
         // 因此最新打开的页永远在最上面。覆盖层栈用"仍在屏"的最上层序号（含退场页；栈内各页
         // 之间的层序仍由 IwaraOverlayHost 按序渲染）。
-        // 两个"进出场过渡状态"必须在这里声明：它们的 currentState/targetState 要参与下面的
-        // 绘制顺序计算（见 drawSeqs）。各自的 SideEffect 仍在原处只负责下发目标值。
+        // 进出场过渡状态要参与下面的绘制顺序计算（见 drawSeqs）；settingsVisible 在这里声明，
+        // playerVisible 提前到播放页状态处（恢复下层播放页要同一帧挂载，见 restoreSavedPlayerIfUncovered）。
         val settingsVisible = remember { MutableTransitionState(false) }
-        val playerVisible = remember { MutableTransitionState(false) }
 
         val overlayTopSeq = overlays.lastOrNull { !it.isActionSheet }?.seq
         // 覆盖层"仍在屏上"的最上层序号 = 活栈顶 ∪ 退场页（宿主 leavingPages 回报）。
@@ -1144,6 +1364,27 @@ class MainActivity : ComponentActivity() {
         val overlayCovered = overlayTopSeq != null && visibleSeqs.any { it > overlayTopSeq }
         val settingsCovered = showingSettings && visibleSeqs.any { it > settingsSeq }
         val playerCovered = showingPlayer && visibleSeqs.any { it > playerSeq }
+        // 跟手返回时"被盖住的那一层"也要贴手：
+        //   · 播放页被上层页面盖住 → 读上层的拖动进度，让播放页的让位量跟着手指回位；
+        //   · 覆盖层栈被播放页/设置页盖住 → 读外部拖动进度，交给宿主转给栈顶页。
+        // 用 remember 的 lambda 提供：拖动事件只更新手势状态，三层页面都不因它重组。
+        val playerCoverGesture: () -> Float? = remember(playerCovered) {
+            {
+                if (!playerCovered) null
+                else overlayGesture?.let { 1f - it } ?: settingsGesture?.let { 1f - it }
+            }
+        }
+        val overlayCoverGesture: () -> Float? = remember(
+            overlayCovered, showingPlayer, playerSeq, showingSettings, settingsSeq, overlayTopSeq
+        ) {
+            {
+                when {
+                    showingPlayer && overlayTopSeq != null && playerSeq > overlayTopSeq -> playerGesture
+                    showingSettings && overlayTopSeq != null && settingsSeq > overlayTopSeq -> settingsGesture
+                    else -> null
+                }
+            }
+        }
 
 
         /** 关闭播放页的唯一入口：关页 + 清播放上下文 + 作废在途解析。 */
@@ -1156,6 +1397,8 @@ class MainActivity : ComponentActivity() {
             showingPlayer = false
             // 同步登记"退场动画还没播完"（挂载标记靠它派生，见 playerMounted 的说明）。
             playerExitPending = true
+            // 关闭的是盖在作者页上的第二个播放页：退场播完后把下层恢复到作者页下面。
+            restoreSavedAfterExit = savedPlayback != null
             prs.clearPlayback()
         }
 
@@ -1220,6 +1463,7 @@ class MainActivity : ComponentActivity() {
                 // 作者页「视频」栏的本地条目：与本地库点卡片走完全同一条路径。
                 val top = overlays.lastOrNull()?.overlay
                 if (top is IwaraOverlay.VideoActions || top is IwaraOverlay.LocalVideoActions || top is IwaraOverlay.ImageActions) popOverlay()
+                prs.onBeforeNewPlayback()
                 prs.currentVideo = video
                 prs.currentOnline = null
                 openPlayer()
@@ -1243,7 +1487,8 @@ class MainActivity : ComponentActivity() {
                     // 本地卡片给的是 tag 名字（hasTag() 按名字比对）。以前按 currentTab 猜，
                     // 从「我的」页打开播放列表或在播放页点 tag 时，在线 tag 会被当成地库筛选。
                     online -> {
-                        popOverlaysAbove(-1)
+                        // 去底页筛选 = 离开这一栈：不要把下层播放页翻出来挡住结果。
+                        popOverlaysAbove(-1, restorePlayer = false)
                         // 先切回「视频」tab 与视频分段，再筛：否则底部还停在「我的」/别的分段。
                         // 顺序不能反：`selectVideoSegment` 内部会 `clearSearch()`，先筛后切会被清掉。
                         currentTab = HomeTab.VIDEO
@@ -1251,7 +1496,7 @@ class MainActivity : ComponentActivity() {
                         cvm.searchByTag(tag)
                     }
                     else -> {
-                        popOverlaysAbove(-1)
+                        popOverlaysAbove(-1, restorePlayer = false)
                         vm.selectTag(tag)
                         currentTab = HomeTab.MANAGER
                     }
@@ -1377,6 +1622,7 @@ class MainActivity : ComponentActivity() {
                                 librarySearchPhase = reduceSearchPhase(librarySearchPhase, event)
                             },
                             onOpenVideo = { video ->
+                                prs.onBeforeNewPlayback()
                                 prs.currentVideo = video
                                 prs.currentOnline = null
                                 openPlayer()
@@ -1561,6 +1807,8 @@ class MainActivity : ComponentActivity() {
             // 覆盖层"仍在屏"的序号（含退场页），与 drawSeqs / backOwner 同源。
             modifier = Modifier.zIndex(layerZ(overlayOnScreenSeq)),
             coveredByOther = overlayCovered,
+            // 播放页/设置页正在跟手返回时，栈顶页的让位量跟着手指回位（宿主在绘制相位读取）。
+            coveredByOtherProgress = overlayCoverGesture,
             backEnabled = backTarget == BackOwner.OVERLAY,
             // 宿主回报退场页序号：退场动画播完（离开 leavingPages）后回报 null，清掉乐观记录。
             onLeavingTopSeqChange = { overlayExitSeq = it },
@@ -1652,8 +1900,10 @@ class MainActivity : ComponentActivity() {
                 .fillMaxSize()
                 .zIndex(layerZ(playerSeq.takeIf { playerOnScreen }))
                 // 唯一位移源 —— 进与出都由 playerSlide 驱动（见上面的说明）。
-                // 绘制相位读值，只有这一层每帧失效，不重组/不重排。
-                .graphicsLayer { translationX = playerSlide.value * screenWidthPx },
+                // 挂载/换层当帧用 playerDrawShift 覆盖，见其声明处的说明。
+                .graphicsLayer {
+                    translationX = (playerDrawShift ?: playerSlide.value) * screenWidthPx
+                },
             // 入场不交给 AnimatedVisibility（它只在"可见状态由 false 变 true"时播 enter，
             // 而播放页被二级页盖住时可见状态本来就是 true，不会重播）。
             // 退场同样交给 playerSlide —— enter/exit 双双 None，
@@ -1892,6 +2142,8 @@ class MainActivity : ComponentActivity() {
                     entryToken = playerSeq,
                     // 入场滑动是否已落位：false 时本页只画封面遮罩、不挂 PlayerView。
                     entrySettled = playerEntrySettled,
+                    // 进度采样：被作者页盖住时点开新视频，用它快照旧视频的续播位置。
+                    onPlaybackPosition = { lastPlaybackPositionMs.longValue = it },
                     onBack = { closePlayer() },
                     // 手势进度回传：拖动中让主内容实时回位（与覆盖层/设置页同一套让位动效）
                     onBackProgress = { playerGesture = it },
@@ -1956,6 +2208,8 @@ class MainActivity : ComponentActivity() {
                     startPositionMs = prs.playerStartMs,
                     // 被更新的层（后开的二级页）盖住 → 让位（左移 + 压暗 + 收圆角），并让出返回键。
                     covered = playerCovered,
+                    // 上层页面正在跟手返回时，本页的让位量同步贴手。
+                    coverGesture = playerCoverGesture,
                     backEnabled = backTarget == BackOwner.PLAYER,
                     // 地址解析失败 → 页内提示（不关页）；重试走"留在页面"的分支。
                     resolveError = prs.resolveError,

@@ -119,6 +119,11 @@ fun IwaraOverlayHost(
      * （左移 15% + 压暗 + 收圆角），与栈内被盖页完全一致。false = 没被外部盖。
      */
     coveredByOther: Boolean = false,
+    /**
+     * 外部层（播放页/设置页）正在跟手返回时的进度 0f..1f（null = 没有跟手）。
+     * 栈顶页据此在拖动中实时回位，而不是等外部层关掉后才补间。
+     */
+    coveredByOtherProgress: () -> Float? = { null },
     /** 不是最上层时让出系统返回键（PredictiveBackHandler 后注册者优先）。 */
     backEnabled: Boolean = true,
     /**
@@ -145,6 +150,8 @@ fun IwaraOverlayHost(
     //   重组整页（作者页头部+吸顶栏、播放页顶底栏全部重跑）；只在绘制相位读，拖动就只剩重绘。
     var gestureSeq by remember { mutableStateOf<Long?>(null) }
     var gestureProgress by remember { mutableFloatStateOf(0f) }
+    // 外部层（播放页/设置页）的跟手进度：同样只在绘制/协程相位读，不因拖动重组栈内页。
+    val coveredByOtherProgressNow = rememberUpdatedState(coveredByOtherProgress)
     // 已松手弹栈、但退场动画还在播的页 → 松手瞬间冻结的位移比例。退场期间必须继续按这个位移绘制，
     // 否则会"瞬移回屏幕中央再滑出"；动画播完由 onExited 移除。
     // 用 map（key = seq）而非单个变量：允许上一页还在退场时立刻对下一层发起新手势，互不干扰。
@@ -204,11 +211,15 @@ fun IwaraOverlayHost(
             //   同为 lambda：拖动时只有绘制/动画相位读实时进度。
             val gestureCover: () -> Float? = {
                 val gesture = gestureSeq
-                if (!isLeaving && gesture != null) {
-                    val index = live.indexOfFirst { it.seq == gesture }
-                    if (index > liveIndex && index >= 0) 1f - gestureProgress else null
-                } else {
-                    null
+                when {
+                    !isLeaving && gesture != null -> {
+                        val index = live.indexOfFirst { it.seq == gesture }
+                        if (index > liveIndex && index >= 0) 1f - gestureProgress else null
+                    }
+                    // 被外部层（播放页/设置页）盖住的栈顶页：外部层跟手返回时同步回位/变亮。
+                    !isLeaving && coveredByOther && liveIndex == live.lastIndex ->
+                        coveredByOtherProgressNow.value()?.let { 1f - it }
+                    else -> null
                 }
             }
             // 退场规格用的**数值**：冻结位移与松手速度只在开始退场的那一次组合里读一次
