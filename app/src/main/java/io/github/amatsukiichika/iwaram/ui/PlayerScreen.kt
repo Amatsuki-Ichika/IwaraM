@@ -358,20 +358,20 @@ fun PlayerScreen(
     }
 
     // 预测式返回：拖动进度 0..1，驱动内容右滑露出主界面。
-    var backProgress by remember { mutableFloatStateOf(0f) }
-    // 每次"重新打开本页"都把跟手残留清零。
-    //   正常路径下这里本来就是 0（首次组合），只有"退场被打断后重进"时它才是脏数据 ——
-    //   页面带着上次冻住的位移停在屏上，表现为"边缘卡出空隙"。
-    LaunchedEffect(entryToken) { backProgress = 0f }
+    //   按 [entryToken] 重建：重新打开本页时跟手残留必须当帧归零。
+    //   若改用 LaunchedEffect 复位，它要到首帧绘制之后才跑，首帧会带着上一轮的位移闪一下。
+    var backProgress by remember(entryToken) { mutableFloatStateOf(0f) }
     // 被上层盖住时的让位进度。与覆盖层栈内被盖页同款 ——
     //   Animatable + snapshotFlow：拖动中直接贴手（snapTo），松手后从手指位置补间到目标；
     //   组合相位不读动画值，拖动时只有绘制相位失效，不重组整页播放页。
     // 让位量用固定 dp（[COVER_SHIFT_DP]，条目卡首字恰被屏缘盖住的口径）。
     val coverShiftPx = with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
-    val coverAnim = remember { Animatable(if (covered) 1f else 0f) }
+    // 同样按 [entryToken] 重建：新页入场时上一轮的让位量（被上层盖住时的左移）必须当帧清零。
+    //   否则入场首帧 = 宿主屏外位移 - 让位位移，页面会先露出一条边再滑入（"闪入一点"）。
+    val coverAnim = remember(entryToken) { Animatable(if (covered) 1f else 0f) }
     val coverGestureNow = rememberUpdatedState(coverGesture)
     val coveredNow = rememberUpdatedState(covered)
-    LaunchedEffect(Unit) {
+    LaunchedEffect(entryToken) {
         snapshotFlow { coverGestureNow.value() to coveredNow.value }
             .collectLatest { (following, isCovered) ->
                 if (following != null) {
