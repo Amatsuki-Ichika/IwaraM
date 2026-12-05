@@ -129,11 +129,6 @@ fun PlayerScreen(
      */
     entryToken: Long = 0L,
     /**
-     * 让位偏移的重置令牌：预挂载的播放页被揭示（作者页关掉）时递增，
-     * 让它当帧从让位偏移落回 0，而不是在揭示过程中再补间一段位移。
-     */
-    coverResetToken: Long = 0L,
-    /**
      * 入场滑动是否已落位（宿主在 320ms 滑入补间结束后置 true）。
      *
      * false 时本页**不挂视频画面**：滑入期间只画视频封面遮罩，每帧只做位移；
@@ -384,10 +379,6 @@ fun PlayerScreen(
                     )
                 }
             }
-    }
-    // 重新打开 / 被预挂载的页面被揭示：当帧直接落位，不让上一轮的让位值再补间一次。
-    LaunchedEffect(entryToken, coverResetToken) {
-        coverAnim.snapTo(coverGestureNow.value() ?: if (covered) 1f else 0f)
     }
     // 圆角自适应：动画中/跟手中/被盖让位中弧线可见（四角裁屏幕物理圆角），静止铺满收成实心直角。
     // exposed 用 derivedStateOf —— 只在布尔翻转时重组（不要在组合相位直接读动画值）。

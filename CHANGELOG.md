@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The stacked player page no longer flashes a sliver of itself before sliding in: its covered-page offset is reset on the entry frame itself, so opening a video from an author page and returning to the saved video both start fully off-screen.
 
+- The video saved underneath an author page now sits at its resting position while covered, so dragging the author page back reveals the player instead of the home feed, and the player no longer appears in one jump when the author page closes.
+
 - During a predictive-back swipe, the page underneath the dragged player or author page now follows the finger instead of staying shifted and dimmed until release.
 
 - Opening a video from an author page that sits above the player now stacks a new player page on top instead of re-using the covered one: it enters from the right like any page, and closing it and the author page returns to the previous video at its saved position.
