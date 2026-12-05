@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-05
+
+Local video actions and update settings are simpler, the author page filter is one list, and a broad sweep of download, library, session and overlay bugs is fixed.
+
 ### Fixed
 
 - The stacked player page no longer flashes a sliver of itself before sliding in: its covered-page offset is reset on the entry frame itself, so opening a video from an author page and returning to the saved video both start fully off-screen.
@@ -419,7 +423,8 @@ First public release.
   frosted-glass treatment for the bars.
 - **Crash log capture** — uncaught exceptions are written to a file for troubleshooting.
 
-[Unreleased]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.1-rc.2...v0.2.1
