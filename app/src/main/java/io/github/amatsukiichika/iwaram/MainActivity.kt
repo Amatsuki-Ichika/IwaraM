@@ -962,6 +962,8 @@ class MainActivity : ComponentActivity() {
             showingPlayer = false
             playerExitPending = false
             playerDrawShift = null
+            // 页面是在落位状态下被收掉的：把时序源归回屏外，下一次全新打开才不会先画一帧落位页。
+            playerEntryScope.launch { playerSlide.snapTo(1f) }
             prs.clearPlayback()
         }
 

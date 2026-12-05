@@ -383,7 +383,9 @@ fun PlayerScreen(
     // 圆角自适应：动画中/跟手中/被盖让位中弧线可见（四角裁屏幕物理圆角），静止铺满收成实心直角。
     // exposed 用 derivedStateOf —— 只在布尔翻转时重组（不要在组合相位直接读动画值）。
     //   `pageAnimating` 是普通参数，必须当 remember 的 key，否则捕获旧值。
-    val pageExposed = remember(pageAnimating) {
+    //   `entryToken` 也是 key：backProgress/coverAnim 按它重建，派生状态必须捕获重建后的实例，
+    //   否则永远读着第一轮的那个值，重进后让位/跟手时圆角不会出现（页面按直角矩形绘制）。
+    val pageExposed = remember(pageAnimating, entryToken) {
         derivedStateOf { pageAnimating || backProgress > 0f || coverAnim.value > 0f }
     }.value
     val pageShape = rememberAdaptivePageShape(exposed = pageExposed)
