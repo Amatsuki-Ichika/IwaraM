@@ -158,6 +158,26 @@ data class IwaraVideoItem(
 )
 
 /**
+ * 外嵌内容（YouTube 等）：有 `embedUrl` 且没有 iwara 可播放文件。
+ *
+ * 详情接口里 `fileUrl` 与 `embedUrl` 可能同时存在（外嵌字段只是附加信息），
+ * 因此"能播"永远优先：只有 `fileUrl` 为空时才按外嵌处理。
+ * 列表数据通常不带 `fileUrl`，此时 `embedUrl` 非空就是唯一判据。
+ */
+val IwaraVideoItem.isEmbeddedVideo: Boolean
+    get() = fileUrl.isNullOrBlank() && !embedUrl.isNullOrBlank()
+
+/**
+ * 列表数据表明这是一条"看得到但进不去"的私密视频：私密、没有封面、也没有任何可播放/外嵌来源。
+ *
+ * 好友可访问的私密视频通常带封面（[file]）或播放文件（[fileUrl]），不按此标记 ——
+ * 封面角标只对确实无权限的视频显示，避免给能播放的私密视频加"锁"。
+ * 解析/播放被权限拒绝的视频另有会话级确认（见 IwaraClientViewModel.blockedPrivateVideoIds）。
+ */
+val IwaraVideoItem.looksBlockedPrivate: Boolean
+    get() = private == true && file == null && fileUrl.isNullOrBlank() && embedUrl.isNullOrBlank()
+
+/**
  * 图片（图集）。列表项与详情共用，字段名与站点实际 JSON 对齐：
  * - 封面字段是 `thumbnail:{id,name}`（不是 `file`），否则封面恒空、「图片」板块整片白板；
  * - 多图字段是 `files:[...]`（不是 `fileList`），否则图片查看器只有 1 页；

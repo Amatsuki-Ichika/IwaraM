@@ -49,4 +49,27 @@ class PlayerControlInsetsTest {
         assertEquals(16f, insets.end, 1e-4f)
         assertEquals(16f, insets.bottom, 1e-4f)
     }
+
+    @Test
+    fun `the side setting moves both horizontal edges`() {
+        val wide = fullscreenControlBarInsets(0f, 0f, 0f, 0f, 0f, sideInsetDp = 40f)
+        assertEquals(40f, wide.start, 1e-4f)
+        assertEquals(40f, wide.end, 1e-4f)
+        // 0 = 用户明确要贴边（圆角屏可调大，直屏可调小）。
+        assertEquals(0f, fullscreenControlBarInsets(0f, 0f, 0f, 0f, 0f, sideInsetDp = 0f).start, 1e-4f)
+    }
+
+    @Test
+    fun `a larger cutout still wins over the side setting`() {
+        val insets = fullscreenControlBarInsets(
+            cutoutStartDp = 48f,
+            cutoutTopDp = 0f,
+            cutoutEndDp = 44f,
+            navigationBarBottomDp = 0f,
+            systemGestureBottomDp = 0f,
+            sideInsetDp = 40f
+        )
+        assertEquals(48f, insets.start, 1e-4f)
+        assertEquals(44f, insets.end, 1e-4f)
+    }
 }

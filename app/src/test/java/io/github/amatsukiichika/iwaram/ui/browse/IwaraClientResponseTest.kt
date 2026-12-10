@@ -1,8 +1,16 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import io.github.amatsukiichika.iwaram.data.IwaraFileRef
+import io.github.amatsukiichika.iwaram.data.IwaraFollowEdge
+import io.github.amatsukiichika.iwaram.data.IwaraPage
 import io.github.amatsukiichika.iwaram.data.IwaraServerException
+import io.github.amatsukiichika.iwaram.data.IwaraVideoItem
 import io.github.amatsukiichika.iwaram.data.describeIwaraError
 import io.github.amatsukiichika.iwaram.data.ensureIwaraSuccess
+import io.github.amatsukiichika.iwaram.data.isEmbeddedVideo
+import io.github.amatsukiichika.iwaram.data.looksBlockedPrivate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +70,72 @@ class IwaraClientResponseTest {
     fun `describeIwaraError maps io and unknown`() {
         assertTrue(describeIwaraError(IOException("boom")).startsWith("网络异常"))
         assertEquals("x", describeIwaraError(IllegalStateException("x")))
+    }
+
+    /**
+     * 外嵌判定：有 embedUrl 且没有可播放文件。详情里两者可能同时存在，
+     * 那时"能播"优先 —— 不能因为带了个外嵌字段就把正常视频跳去外部应用。
+     */
+    @Test
+    fun `embedded videos require an embed url and no playable file`() {
+        assertTrue(IwaraVideoItem(embedUrl = "https://example.com/embed/1").isEmbeddedVideo)
+        assertFalse(
+            IwaraVideoItem(embedUrl = "https://example.com/embed/1", fileUrl = "https://files/1").isEmbeddedVideo
+        )
+        assertFalse(IwaraVideoItem(fileUrl = "https://files/1").isEmbeddedVideo)
+        assertFalse(IwaraVideoItem().isEmbeddedVideo)
+    }
+
+    /**
+     * 「私密但进不去」的列表信号：私密、没有封面、也没有任何播放/外嵌来源。
+     * 好友可播放的私密视频带封面或播放文件，不能被误标成受限。
+     */
+    @Test
+    fun `blocked private videos have no cover and no playable source`() {
+        assertTrue(IwaraVideoItem(private = true).looksBlockedPrivate)
+        assertFalse(IwaraVideoItem(private = true, file = IwaraFileRef(id = "thumb")).looksBlockedPrivate)
+        assertFalse(IwaraVideoItem(private = true, fileUrl = "https://files/1").looksBlockedPrivate)
+        assertFalse(IwaraVideoItem(private = true, embedUrl = "https://youtu.be/x").looksBlockedPrivate)
+        assertFalse(IwaraVideoItem(file = null).looksBlockedPrivate)
+    }
+
+    /**
+     * `/friends` 的三条真实形态（user 包装 / follower 包装 / 扁平对象）都要能取出 id。
+     * 若 DTO 形状变了，好友表会悄悄变空，所有私密视频都会被当成非好友锁上。
+     */
+    @Test
+    fun `friends page parses every edge shape into ids`() {
+        val json = """
+            {
+              "results": [
+                {"user": {"id": "u-1", "username": "alice"}},
+                {"follower": {"id": "u-2", "username": "bob"}},
+                {"id": "u-3", "username": "carol"}
+              ],
+              "count": 3,
+              "page": 0,
+              "limit": 32
+            }
+        """.trimIndent()
+        val type = object : TypeToken<IwaraPage<IwaraFollowEdge>>() {}.type
+        val page = Gson().fromJson<IwaraPage<IwaraFollowEdge>>(json, type)
+
+        assertEquals(3, page.results?.size)
+        assertEquals(listOf("u-1", "u-2", "u-3"), page.results?.mapNotNull { it.asAccount()?.id })
+        assertEquals(3, page.count)
+    }
+
+    /**
+     * 好友翻页的停止条件：满页不等于到底；服务端给了总数就按总数判断，
+     * 总数未知时只有不满一页才算到底（否则会漏掉后面的好友）。
+     */
+    @Test
+    fun `friend paging stops on a short page or a reached total`() {
+        assertFalse(friendPageReachedEnd(fetchedCount = 32, pageSize = 32, totalCount = 100, pageLimit = 32))
+        assertTrue(friendPageReachedEnd(fetchedCount = 64, pageSize = 32, totalCount = 64, pageLimit = 32))
+        assertTrue(friendPageReachedEnd(fetchedCount = 20, pageSize = 20, totalCount = 40, pageLimit = 32))
+        assertTrue(friendPageReachedEnd(fetchedCount = 0, pageSize = 0, totalCount = 0, pageLimit = 32))
+        assertFalse(friendPageReachedEnd(fetchedCount = 32, pageSize = 32, totalCount = null, pageLimit = 32))
     }
 }
 

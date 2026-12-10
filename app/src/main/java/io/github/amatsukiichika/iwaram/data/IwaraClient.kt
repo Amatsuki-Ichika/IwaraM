@@ -479,6 +479,17 @@ interface IwaraBrowseService {
         @Query("limit") limit: Int
     ): IwaraPage<IwaraFollowEdge>
 
+    /**
+     * 好友列表（GET /user/{id}/friends）。私密视频只对好友开放，播放前据此判断权限。
+     * 服务端未提供该端点时调用方回退「互相关注」近似，不让播放链路依赖它。
+     */
+    @GET("user/{id}/friends")
+    suspend fun friends(
+        @Path("id") id: String,
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): IwaraPage<IwaraFollowEdge>
+
     @POST("user/{id}/followers")
     suspend fun follow(@Path("id") id: String): retrofit2.Response<ResponseBody>
 

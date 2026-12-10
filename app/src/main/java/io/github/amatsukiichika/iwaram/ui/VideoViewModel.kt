@@ -564,6 +564,9 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
     /** 材质不透明度窄出口（底栏与角标共用一份设置）。 */
     val glassOpacityFlow: StateFlow<Float> = repo.glassOpacity
 
+    /** 播放页横屏控制条左右内缩（dp，设置 › 通用 的滑条）。 */
+    val playerSideInsetFlow: StateFlow<Float> = repo.playerSideInset
+
     /** 材质方案窄出口（0 关=实心 / 1 半透明（默认）/ 2 液态玻璃）。 */
     val glassModeFlow: StateFlow<Int> = repo.glassMode
 
@@ -573,6 +576,10 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
 
     fun setGlassMode(value: Int) {
         repo.setGlassMode(value)
+    }
+
+    fun setPlayerSideInset(value: Float) {
+        repo.setPlayerSideInset(value)
     }
 
     /**

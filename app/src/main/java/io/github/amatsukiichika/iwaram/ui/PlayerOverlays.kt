@@ -38,8 +38,26 @@ internal fun CenterLoadingOverlay(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * 在线地址**解析失败**面板（断连 / 私密 403 / 外嵌都留在页内，不自动关页）。
+ * 解析失败面板的主行该说哪种原因（纯函数，单测见 ResolveErrorKindTest）。
+ *
+ * 调用点传的是本地化后的错误串，所以三种语言特征都要认：`privateVideo` 是内部错误码，
+ * `私密` 是中文文案，`private` 覆盖英文文案（"This video is private; ..."）。
+ * 外嵌入口存在时优先按外嵌解释 —— 重试不会有结果，需要的是「打开外嵌视频」。
+ */
+internal enum class ResolveErrorKind { Embedded, Private, Generic }
+
+internal fun resolveErrorKind(message: String, hasExternal: Boolean): ResolveErrorKind = when {
+    hasExternal || message.contains("embed", true) -> ResolveErrorKind.Embedded
+    message.contains("privateVideo", true) ||
+        message.contains("私密") ||
+        message.contains("private", true) -> ResolveErrorKind.Private
+    else -> ResolveErrorKind.Generic
+}
+
+/**
+ * 在线地址**解析失败**面板（断连 / 私密无权限 / 外嵌都留在页内，不自动关页）。
  * 私密与外嵌大概率打不开，主行文案直接点明；往下还能看详情页的「打开原视频」。
+ * 外嵌视频给出 [onOpenExternal] 时，用「打开外嵌视频」替代「重试」——重试不会有结果。
  * 技术细节副行只在 Debug 开关打开时显示（普通模式只留那句人话）。
  */
 @Composable
@@ -48,7 +66,9 @@ internal fun ResolveErrorOverlay(
     debugDetails: Boolean,
     onRetryResolve: (() -> Unit)?,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 外嵌视频的外部地址入口；非空时显示「打开外嵌视频」并隐藏「重试」。 */
+    onOpenExternal: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -57,16 +77,16 @@ internal fun ResolveErrorOverlay(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = when {
-                message.contains("privateVideo", true) || message.contains("私密") -> tr(
-                    "该视频为私密，无法在线播放",
-                    "This video is private and cannot be played online"
+            text = when (resolveErrorKind(message, onOpenExternal != null)) {
+                ResolveErrorKind.Embedded -> tr(
+                    "该视频为外嵌内容，请在外部应用观看",
+                    "This video is embedded; watch it in its external app"
                 )
-                message.contains("embed", true) -> tr(
-                    "外嵌视频暂不支持在线播放",
-                    "Embedded videos cannot be played online yet"
+                ResolveErrorKind.Private -> tr(
+                    "该视频为私密，需与作者成为好友后才能播放",
+                    "This video is private; become friends with the author to watch it"
                 )
-                else -> tr("无法获取播放地址", "Could not get the playback URL")
+                ResolveErrorKind.Generic -> tr("无法获取播放地址", "Could not get the playback URL")
             },
             color = Color.White,
             style = MaterialTheme.typography.bodyMedium
@@ -80,7 +100,18 @@ internal fun ResolveErrorOverlay(
             )
         }
         Spacer(Modifier.size(10.dp))
-        OverlayRetryExitRow(onRetry = onRetryResolve, onBack = onBack)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (onOpenExternal != null) {
+                TextButton(onClick = onOpenExternal) {
+                    Text(tr("打开外嵌视频", "Open embedded video"), color = Color.White)
+                }
+            } else {
+                onRetryResolve?.let { retry ->
+                    TextButton(onClick = retry) { Text(tr("重试", "Retry"), color = Color.White) }
+                }
+            }
+            TextButton(onClick = onBack) { Text(tr("退出", "Exit"), color = Color.White) }
+        }
     }
 }
 

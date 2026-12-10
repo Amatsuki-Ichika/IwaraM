@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +73,7 @@ import io.github.amatsukiichika.iwaram.ui.components.GlassRoundButton
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import com.kyant.backdrop.Backdrop
+import io.github.amatsukiichika.iwaram.LocalAppRepository
 import io.github.amatsukiichika.iwaram.i18n.AppLanguage
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.components.AnchorMenu
@@ -418,6 +420,12 @@ private val PLAYER_ROUND_BUTTON_SIZE = 38.dp
 private val PLAYER_ROUND_BUTTON_ICON_SIZE = 20.dp
 
 /**
+ * 顶栏两枚圆钮的背景不透明度系数：在全局材质不透明度之上再压一档。
+ * 按钮压在视频画面上，底色越淡越不挡画面；图标颜色与尺寸不变，可读性不受影响。
+ */
+private const val PLAYER_ROUND_BUTTON_FILL_SCALE = 0.45f
+
+/**
  * 顶部控制条：返回 / 标题 / 更多。
  *
  * 返回与更多是**各自独立的悬浮玻璃圆钮**（[GlassRoundButton]，材质与回顶按钮同一份），
@@ -443,6 +451,8 @@ internal fun PlayerTopBar(
     isFullscreen: Boolean = false,
     onMore: (() -> Unit)? = null,
     backdrop: Backdrop? = null,
+    /** 实时背景帧是否就绪；未就绪时两枚圆钮先画纯色圆底（见 GlassRoundButton）。 */
+    backdropFrameAvailable: (() -> Boolean)? = null,
     modifier: Modifier = Modifier
 ) {
     // 同底栏：稳态不建合成图层，避免压在视频 SurfaceView 上的 1px 接缝。
@@ -487,7 +497,9 @@ internal fun PlayerTopBar(
                 backdrop = backdrop,
                 size = PLAYER_ROUND_BUTTON_SIZE,
                 iconSize = PLAYER_ROUND_BUTTON_ICON_SIZE,
-                barRecipe = true
+                barRecipe = true,
+                fillAlphaScale = PLAYER_ROUND_BUTTON_FILL_SCALE,
+                backdropFrameAvailable = backdropFrameAvailable
             )
             Text(
                 text = title,
@@ -510,7 +522,9 @@ internal fun PlayerTopBar(
                     backdrop = backdrop,
                     size = PLAYER_ROUND_BUTTON_SIZE,
                     iconSize = PLAYER_ROUND_BUTTON_ICON_SIZE,
-                    barRecipe = true
+                    barRecipe = true,
+                    fillAlphaScale = PLAYER_ROUND_BUTTON_FILL_SCALE,
+                    backdropFrameAvailable = backdropFrameAvailable
                 )
             }
         }
@@ -613,12 +627,15 @@ private fun rememberFullscreenControlBarInsets(): PlayerControlBarInsets {
     val cutoutPadding = cutout.asPaddingValues()
     val navigationPadding = WindowInsets.navigationBars.asPaddingValues()
     val gesturePadding = WindowInsets.mandatorySystemGestures.asPaddingValues()
+    // 左右内缩由设置滑条控制（适配不同屏幕边距）；系统遮挡更大时仍以系统值为准。
+    val sideInsetDp by LocalAppRepository.current.playerSideInset.collectAsStateWithLifecycle()
     return fullscreenControlBarInsets(
         cutoutStartDp = cutoutPadding.calculateStartPadding(layoutDirection).value,
         cutoutTopDp = cutoutPadding.calculateTopPadding().value,
         cutoutEndDp = cutoutPadding.calculateEndPadding(layoutDirection).value,
         navigationBarBottomDp = navigationPadding.calculateBottomPadding().value,
-        systemGestureBottomDp = gesturePadding.calculateBottomPadding().value
+        systemGestureBottomDp = gesturePadding.calculateBottomPadding().value,
+        sideInsetDp = sideInsetDp
     )
 }
 

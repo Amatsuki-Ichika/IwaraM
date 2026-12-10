@@ -298,7 +298,8 @@ fun IwaraOverlayHost(
         vm = vm,
         onDismissLink = { localLinkTarget = null },
         onDismissRemove = { localPendingRemove = null },
-        onDismissDelete = { localPendingDelete = null }
+        onDismissDelete = { localPendingDelete = null },
+        onClosePlayer = actions.closePlayer
     )
 
     // 预测式返回（设置页/播放页同款）：跟手右滑；越过阈值松手**立刻**弹栈、不加任何补间，

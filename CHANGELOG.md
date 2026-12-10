@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Settings › Playback has a "Landscape control margins" slider that moves the fullscreen player's controls away from (or closer to) the left and right screen edges, for phones with curved corners or wide cutouts.
+
+- Private and embedded videos are marked on their covers in every online list with larger, icon-bearing badges; a locally downloaded copy shows no such mark because it plays from disk. The private lock is decided when the list loads: the app seeds your iwara friends once per session and leaves your own and friends' private videos unmarked, while private videos from non-friends and play attempts actually denied with 401/403 show the lock; mutual follows are deliberately not treated as friendship. Embedded videos show their platform icon and name, YouTube covers are fetched from the video id, and other platforms get a platform-tinted placeholder instead of an empty grey cover; tapping one opens it in the external app.
+
+### Fixed
+
+- The player's top-bar round buttons paint their background from the first frame and reuse the last captured video frame when the controls reappear, instead of showing icon-only buttons for a moment.
+
+- In English, a denied private video now shows the "become friends with the author" explanation instead of the generic playback-URL error.
+
+- A video that has a local copy plays that file even when the API also marks it as embedded, matching the "Local" badge on its card; before, the tap opened the browser instead.
+
+- Private-video marks stay correct for accounts with long friend lists: the app pages until the server's total, and a list that is incomplete, unavailable or unreadable leaves unknown authors unmarked instead of treating them as non-friends.
+
+- Switching accounts no longer carries over the previous account's friend list or confirmed private-video denials.
+
+### Changed
+
+- Deleting a locally playing video from the player now ends playback, returns to the previous page and then deletes it, instead of refusing with "exit the player first". The player's top-bar round buttons use a more transparent background.
+
 ## [0.2.4] - 2026-12-05
 
 Local video actions and update settings are simpler, the author page filter is one list, and a broad sweep of download, library, session and overlay bugs is fixed.

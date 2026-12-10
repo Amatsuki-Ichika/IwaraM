@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.amatsukiichika.iwaram.data.VideoEntity
 import io.github.amatsukiichika.iwaram.data.IwaraVideoItem
+import io.github.amatsukiichika.iwaram.data.isEmbeddedVideo
 import io.github.amatsukiichika.iwaram.data.IwaraAccount
 import io.github.amatsukiichika.iwaram.data.IwaraClient
 import io.github.amatsukiichika.iwaram.data.IwaraFileRef
@@ -120,6 +121,9 @@ import io.github.amatsukiichika.iwaram.ui.COVER_SHIFT_DP
 import io.github.amatsukiichika.iwaram.ui.BackMomentum
 import io.github.amatsukiichika.iwaram.ui.LibraryScreen
 import io.github.amatsukiichika.iwaram.ui.LibraryTopBar
+import io.github.amatsukiichika.iwaram.ui.LocalPlayback
+import io.github.amatsukiichika.iwaram.ui.externalPlayUrl
+import io.github.amatsukiichika.iwaram.ui.openInBrowser
 import io.github.amatsukiichika.iwaram.ui.IntegrityCheckController
 import io.github.amatsukiichika.iwaram.ui.IntegrityCheckTarget
 import io.github.amatsukiichika.iwaram.ui.OnlineNetState
@@ -147,7 +151,11 @@ import io.github.amatsukiichika.iwaram.ui.browse.isIwaraUserUuid
 import io.github.amatsukiichika.iwaram.ui.browse.iwaraProfileTargetOf
 import io.github.amatsukiichika.iwaram.ui.browse.BackOwner
 import io.github.amatsukiichika.iwaram.ui.browse.backOwner
+import io.github.amatsukiichika.iwaram.ui.browse.LocalBlockedPrivateVideoIds
 import io.github.amatsukiichika.iwaram.ui.browse.LocalDownloadedIwaraIds
+import io.github.amatsukiichika.iwaram.ui.browse.LocalPrivateAccess
+import io.github.amatsukiichika.iwaram.ui.browse.PrivateAccessState
+import io.github.amatsukiichika.iwaram.ui.browse.ensureFollowStatesSeeded
 import io.github.amatsukiichika.iwaram.ui.browse.LocalShowR18Tag
 // Debug 模式开关：LocalDebugDetails 分发 + 错误文案两轨（人话/技术细节）
 import io.github.amatsukiichika.iwaram.data.friendlyIwaraError
@@ -255,6 +263,8 @@ private class PlayerResolutionState(
     var onlinePlayUrl by mutableStateOf<String?>(null)
     /** 在线地址解析失败的说明文字。非空时留在播放页显示错误面板，不关页。 */
     var resolveError by mutableStateOf<String?>(null)
+    /** 解析发现是外嵌视频时的外部观看地址；非空时错误面板给出「打开外嵌视频」。 */
+    var resolveExternalUrl by mutableStateOf<String?>(null)
     // 全部可选清晰度与当前档名（分辨率切换用）。
     var onlineQualities by mutableStateOf<List<QualityOption>>(emptyList())
     var onlineQualityName by mutableStateOf<String?>(null)
@@ -281,6 +291,7 @@ private class PlayerResolutionState(
         val gen = resolveGen
         onlinePlayUrl = null
         resolveError = null
+        resolveExternalUrl = null
         cvm.resolveOnlineUrl(item) { result, err ->
             if (gen != resolveGen) return@resolveOnlineUrl // 过期回调：静默丢弃
             if (result == null) {
@@ -289,12 +300,22 @@ private class PlayerResolutionState(
                     ?: tr("无法播放该视频", "Unable to play this video")
                 Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
                 resolveError = text
+            } else if (result.externalUrl != null) {
+                // 外嵌视频（列表数据没带 embedUrl，解析详情时才发现）：不重试、不装片，
+                // 面板给出「打开外嵌视频」交给系统应用。
+                onlinePlayUrl = null
+                resolveError = tr(
+                    "该视频为外嵌内容，请在外部应用观看",
+                    "This video is embedded; watch it in its external app"
+                )
+                resolveExternalUrl = result.externalUrl
             } else {
                 onlinePlayUrl = result.url
                 onlineLiked = result.liked
                 onlineQualities = result.qualities
                 onlineQualityName = result.qualityName
                 resolveError = null
+                resolveExternalUrl = null
             }
         }
     }
@@ -305,16 +326,30 @@ private class PlayerResolutionState(
      * [startMs] = 观看历史的续播起点（普通入口走默认 0）。
      */
     fun resolveAndPlay(item: IwaraVideoItem, startMs: Long = 0L) {
+        // 本地副本优先：卡片此时显示「本地」且不画外嵌角标，点开也必须播本地文件。
+        // 只有确实没有本地副本时，外嵌视频才交给系统打开（YouTube 等），不打开播放页。
+        // 列表数据通常带 embedUrl；只有详情才带的情况由 [startResolve] 的解析结果兜底。
+        val local = vm.findLocalByIwaraId(item.id)
+        val external = if (item.isEmbeddedVideo) {
+            externalPlayUrl(item.embedUrl, hasLocalCopy = local != null)
+        } else {
+            null
+        }
+        if (external != null) {
+            openInBrowser(context, external)
+            return
+        }
         // 播放页可能正被作者页等覆盖层盖住：先让宿主快照它，避免新视频复用底下那一页。
         onBeforeNewPlayback()
         // 本地已有同 id 视频（下载过/关联过）时直接播本地版本，省去解析与流量。
-        vm.findLocalByIwaraId(item.id)?.let { local ->
+        if (local != null) {
             currentVideo = local
             currentOnline = item
             onlineLiked = item.liked == true
             onlinePlayUrl = null
             onlineQualities = emptyList()
             onlineQualityName = null
+            resolveExternalUrl = null
             // 开播放页一律走 onOpenPlayer(0L)（拿到新的层序号 = 画在最上面）。
             onOpenPlayer(startMs)
             return
@@ -325,6 +360,7 @@ private class PlayerResolutionState(
         onlinePlayUrl = null
         onlineQualities = emptyList()
         onlineQualityName = null
+        resolveExternalUrl = null
         onOpenPlayer(startMs)
         startResolve(item, closeOnFailure = true)
     }
@@ -370,6 +406,7 @@ private class PlayerResolutionState(
     /** closePlayer 的清场部分：作废在途解析并清空播放上下文。 */
     fun clearPlayback() {
     resolveError = null
+    resolveExternalUrl = null
     onlinePlayUrl = null
     onlineQualities = emptyList()
     onlineQualityName = null
@@ -496,6 +533,13 @@ class MainActivity : ComponentActivity() {
                 // 底栏与所有角标胶囊都从这里取。
                 val glassOpacity by vm.glassOpacityFlow.collectAsStateWithLifecycle()
                 val glassMode by vm.glassModeFlow.collectAsStateWithLifecycle()
+                // 私密视频访问权：加载时就要判断"好友可播 / 非好友受限"，
+                // 启动后拉一次关注+好友列表打底（失败不阻塞任何页面）。
+                val sessionState by cvm.session.collectAsStateWithLifecycle()
+                val friendsSeeded = cvm.friendsSeeded
+                LaunchedEffect(sessionState.userId, sessionState.checking) {
+                    if (!sessionState.checking && sessionState.loggedIn) cvm.ensureFollowStatesSeeded()
+                }
                 // 主内容滚动活动：主 tab 页往里登记「正在滚 / 正在拖滚动条」，主内容背景源的
                 // 录制门据此停录（见 GlassBackdrop 模块第三之二节与决策 0019）。
                 val mainScrollActivity = remember { MainContentScrollActivity() }
@@ -504,6 +548,14 @@ class MainActivity : ComponentActivity() {
                     // 不再各自强转 application（见 IwaraApp.kt 的定义）。
                     LocalAppRepository provides app.repository,
                     LocalDownloadedIwaraIds provides downloadedIds,
+                    LocalBlockedPrivateVideoIds provides cvm.blockedPrivateVideoIds,
+                    LocalPrivateAccess provides PrivateAccessState(
+                        currentUserId = sessionState.userId.takeIf { it.isNotBlank() },
+                        friendAuthorIds = cvm.friendStates,
+                        // 只有"完整拉完"的好友表才能把缺席作者当成非好友；
+                        // 只拉到前几页时按未知处理，宁可不标也不误锁。
+                        friendsKnown = friendsSeeded && cvm.friendsComplete
+                    ),
                     LocalShowR18Tag provides showR18Tag,
                     LocalDebugDetails provides debugDetails,
                     LocalGlassSettings provides GlassSettings(glassOpacity, GlassMode.of(glassMode)),
@@ -921,6 +973,7 @@ class MainActivity : ComponentActivity() {
             prs.onlineQualityName = saved.qualityName
             prs.relatedVideos = saved.related
             prs.resolveError = null
+            prs.resolveExternalUrl = null
             // 作废新视频的在途解析：迟到回调不能落到恢复后的旧片上。
             prs.resolveGen++
             playerShownVideoKey = playerShownVideoKeyOf(saved.video, saved.online)
@@ -1103,6 +1156,7 @@ class MainActivity : ComponentActivity() {
             if (!showingPlayer || videoKey != playerShownVideoKey) {
                 prs.resolveGen++
                 prs.resolveError = null
+                prs.resolveExternalUrl = null
             }
             playerShownVideoKey = videoKey
             prs.playerStartMs = startMs
@@ -1394,6 +1448,9 @@ class MainActivity : ComponentActivity() {
             // "已经是 false 的 showingPlayer"重跑，再也没人清，播放页会永远挂在屏外并占着返回键。
             if (!showingPlayer) return
             prs.resolveGen++ // 作废在途解析回调
+            // 删除正在播放的视频前先走到这里：登记一并清空，删除守卫据此放行
+            //（播放器实例在退场动画结束时才销毁，不能等它 onDispose 才清）。
+            LocalPlayback.currentUri = null
             showingPlayer = false
             // 同步登记"退场动画还没播完"（挂载标记靠它派生，见 playerMounted 的说明）。
             playerExitPending = true
@@ -1502,6 +1559,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             },
+            closePlayer = { closePlayer() },
             close = { popOverlay() }
         )
 
@@ -2131,6 +2189,11 @@ class MainActivity : ComponentActivity() {
                     video = video,
                     localSources = localSourceList,
                     onDeleteLocalSources = { chosen, deleteFiles ->
+                        // 允许删除正在播放的那一份：先结束播放并回到下层页面，再删。
+                        // 只删库记录（deleteFiles=false）或删的是别的源时不打断当前播放。
+                        val deletingPlayback = deleteFiles && video.localUri.isNotBlank() &&
+                            chosen.any { it.localUri == video.localUri }
+                        if (deletingPlayback) closePlayer()
                         vm.removeLocalSources(chosen, deleteFiles) { err ->
                             if (err != null) {
                                 Toast.makeText(context, err, Toast.LENGTH_LONG).show()
@@ -2208,11 +2271,14 @@ class MainActivity : ComponentActivity() {
                     startPositionMs = prs.playerStartMs,
                     // 被更新的层（后开的二级页）盖住 → 让位（左移 + 压暗 + 收圆角），并让出返回键。
                     covered = playerCovered,
+                    // 关页动画开始（删除正在播放的视频前会主动关页）→ 当帧暂停，声音不陪着退场动画。
+                    active = showingPlayer,
                     // 上层页面正在跟手返回时，本页的让位量同步贴手。
                     coverGesture = playerCoverGesture,
                     backEnabled = backTarget == BackOwner.PLAYER,
                     // 地址解析失败 → 页内提示（不关页）；重试走"留在页面"的分支。
                     resolveError = prs.resolveError,
+                    resolveExternalUrl = prs.resolveExternalUrl,
                     onRetryResolve = { prs.currentOnline?.let { prs.startResolve(it, closeOnFailure = false) } },
                     // 「收藏」（网站"添加到"）→ 动作面板直达"加入播放列表"模式。
                     // 在线用现成 DTO；本地构造最小载荷（sheet 只用 id/title）。面板是独立窗口，

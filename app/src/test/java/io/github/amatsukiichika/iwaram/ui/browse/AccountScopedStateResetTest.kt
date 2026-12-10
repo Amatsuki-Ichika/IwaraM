@@ -45,6 +45,11 @@ class AccountScopedStateResetTest {
         )
         followStates["author-1"] = true
         likeStates["video:video-1"] = true
+        // 私密视频访问权也是账号级状态：好友表、打底标记、确认受限的 id 都必须随账号清空。
+        friendStates["friend-1"] = true
+        friendsSeeded = true
+        friendsComplete = true
+        blockedPrivateVideoIds["private-1"] = true
         // 账号级分页器：直接向内部 FeedPager 种数据（公开的加载函数要求登录且走网络，单测不可用）。
         // load 在 viewModelScope 上执行，Robolectric 主线程 idle 后数据才会落进状态。
         subscribedPager.load { listOf(IwaraVideoItem(id = "sub-1")) }
@@ -112,11 +117,55 @@ class AccountScopedStateResetTest {
         assertFalse("loaded 必须复位，否则覆盖层不会重新拉取", vm.playlists.value.loaded)
         assertTrue("关注快照必须清空", vm.followStates.isEmpty())
         assertTrue("点赞快照必须清空", vm.likeStates.isEmpty())
+        assertTrue("好友快照必须清空", vm.friendStates.isEmpty())
+        assertFalse("好友打底标记必须复位", vm.friendsSeeded)
+        assertFalse("好友完整性标记必须复位", vm.friendsComplete)
+        assertTrue("确认受限的私密视频必须清空", vm.blockedPrivateVideoIds.isEmpty())
         assertTrue("评论面板必须回到初始态", vm.commentsByTarget.isEmpty())
         // 三个账号级分页器必须回到初始态：漏掉任一个，B 登录后都会接着看到 A 的列表。
         assertEquals("订阅流必须回到初始态", FeedState<IwaraVideoItem>(), vm.subscribed.value)
         assertEquals("收藏视频必须回到初始态", FeedState<IwaraVideoItem>(), vm.favoriteVideos.value)
         assertEquals("收藏图片必须回到初始态", FeedState<IwaraImageItem>(), vm.favoriteImages.value)
+    }
+
+    @Test
+    fun `a friend seed started under the previous account is dropped after a reset`() {
+        val vm = newViewModel()
+        vm.friendStates["old-friend"] = true
+        // 请求发出时记下代际；返回前用户登出/换号（代际推进、状态清空）。
+        val capturedEpoch = vm.sessionEpoch.get()
+        vm.resetAccountScopedState()
+
+        // 迟到的结果必须整份丢弃，不能把上一个账号的好友写进新会话。
+        assertFalse(
+            applyFriendSeedResult(capturedEpoch, vm.sessionEpoch.get(), listOf("a", "b"), vm.friendStates)
+        )
+        assertTrue("上一个账号的好友不能留下", vm.friendStates.isEmpty())
+
+        // 当前代际的结果正常写入。
+        assertTrue(
+            applyFriendSeedResult(
+                vm.sessionEpoch.get(),
+                vm.sessionEpoch.get(),
+                listOf("a"),
+                vm.friendStates
+            )
+        )
+        assertTrue(vm.friendStates["a"] == true)
+    }
+
+    @Test
+    fun `account writes from an older epoch are dropped`() {
+        val vm = newViewModel()
+        val epoch = vm.sessionEpoch.get()
+        var wrote = false
+        vm.writeIfCurrentAccount(epoch) { wrote = true }
+        assertTrue("同代际的写入必须执行", wrote)
+
+        vm.sessionEpoch.incrementAndGet()
+        wrote = false
+        vm.writeIfCurrentAccount(epoch) { wrote = true }
+        assertFalse("登出/换号后旧代际的写入必须丢弃", wrote)
     }
 
     @Test
@@ -136,6 +185,10 @@ class AccountScopedStateResetTest {
         assertFalse("loaded 必须复位", vm.playlists.value.loaded)
         assertTrue("评论面板必须回到初始态", vm.commentsByTarget.isEmpty())
         assertTrue("关注快照必须清空", vm.followStates.isEmpty())
+        assertTrue("好友快照必须清空", vm.friendStates.isEmpty())
+        assertFalse("好友打底标记必须复位", vm.friendsSeeded)
+        assertFalse("好友完整性标记必须复位", vm.friendsComplete)
+        assertTrue("确认受限的私密视频必须清空", vm.blockedPrivateVideoIds.isEmpty())
         assertEquals("订阅流必须回到初始态", FeedState<IwaraVideoItem>(), vm.subscribed.value)
         assertEquals("收藏视频必须回到初始态", FeedState<IwaraVideoItem>(), vm.favoriteVideos.value)
         assertEquals("收藏图片必须回到初始态", FeedState<IwaraImageItem>(), vm.favoriteImages.value)

@@ -40,11 +40,14 @@ import io.github.amatsukiichika.iwaram.data.IwaraClient
 import io.github.amatsukiichika.iwaram.data.IwaraImageItem
 import io.github.amatsukiichika.iwaram.data.IwaraPostItem
 import io.github.amatsukiichika.iwaram.data.IwaraVideoItem
+import io.github.amatsukiichika.iwaram.data.isEmbeddedVideo
+import io.github.amatsukiichika.iwaram.data.looksBlockedPrivate
 import io.github.amatsukiichika.iwaram.data.parseIwaraDate
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.i18n.trCount
 import io.github.amatsukiichika.iwaram.ui.VideoCardContent
 import io.github.amatsukiichika.iwaram.ui.VideoCardModel
+import io.github.amatsukiichika.iwaram.ui.embeddedThumbnailUrl
 import io.github.amatsukiichika.iwaram.ui.normalizeCardText
 
 /** 在线视频卡片的标准接线（各信息流共用）：点击播放、长按动作面板、点作者就地筛选、点 tag 就地筛选。 */
@@ -102,9 +105,19 @@ fun VideoCardOnline(
     showTags: Boolean = true
 ) {
     val downloaded = video.id != null && LocalDownloadedIwaraIds.current.contains(video.id)
+    // 私密视频加载时立即判定：本人/好友可播 → 不提示；非好友 → 锁标。
+    // 好友列表尚未打底时只采信"确认被拒 / 数据表明无封面无播放源"，避免误报。
+    val privateBlocked = privateAccessBlocked(
+        isPrivate = video.private == true,
+        authorId = video.user?.id,
+        confirmedBlocked = video.id?.let { LocalBlockedPrivateVideoIds.current[it] == true } == true,
+        looksBlocked = video.looksBlockedPrivate,
+        access = LocalPrivateAccess.current
+    )
     VideoCardContent(
         model = VideoCardModel(
-            thumbnail = IwaraClient.thumbnailUrl(video.file?.id),
+            // 外嵌常没有 iwara 封面：YouTube 从视频 id 推导真封面，其它平台交给卡片画平台占位。
+            thumbnail = IwaraClient.thumbnailUrl(video.file?.id) ?: embeddedThumbnailUrl(video.embedUrl),
             title = normalizeCardText(video.title ?: tr("（无标题）", "(untitled)")),
             author = normalizeCardText(video.user?.name ?: video.user?.username.orEmpty()),
             tags = if (showTags) {
@@ -115,6 +128,9 @@ fun VideoCardOnline(
             rating = video.rating,
             showR18 = LocalShowR18Tag.current,
             showLocalBadge = downloaded,
+            // 私密 / 外嵌角标：本地已下载的条目由 videoCoverBadges 自动隐藏。
+            isPrivateBlocked = privateBlocked,
+            embedUrl = if (video.isEmbeddedVideo) video.embedUrl else null,
             // 封面左下角日期胶囊（在线列表 DTO 自带 createdAt）。
             createdAtMs = parseIwaraDate(video.createdAt)
         ),

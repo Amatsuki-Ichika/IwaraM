@@ -49,6 +49,12 @@ internal const val KEY_ADULT_CONFIRMED = "adult_confirmed"
 /** 截图保护开关：开启时主窗口加 FLAG_SECURE，截屏/录屏/最近任务缩略图为黑屏。 */
 internal const val KEY_SCREENSHOT_PROTECTION = "screenshot_protection"
 
+/** 播放页全屏控制条左右内缩（dp）的上限：适配圆角/挖孔屏时最多让出的宽度。 */
+internal const val PLAYER_SIDE_INSET_MAX_DP = 64f
+
+/** 播放页全屏控制条左右内缩的默认值（dp），与旧版固定下限一致。 */
+internal const val DEFAULT_PLAYER_SIDE_INSET_DP = 16f
+
 /**
  * 排序偏好的落点（**纯函数**，便于单测）。
  *
@@ -430,6 +436,27 @@ class IwaraRepository(
 
     /** 磨砂方案的单一真源。 */
     val glassMode: StateFlow<Int> = _glassMode.asStateFlow()
+
+    /**
+     * 播放页横屏（全屏）控制条左右内缩（dp）：设置 › 通用 的滑条。
+     *
+     * 只在**全屏**时生效（非全屏控制条仍在视频框内，按原极小内边距布局）；
+     * 刘海/挖孔报告的 inset 更大时以系统值为准，本设置只负责"没有系统遮挡也要再让开多少"。
+     */
+    fun setPlayerSideInset(value: Float) {
+        val v = value.coerceIn(0f, PLAYER_SIDE_INSET_MAX_DP)
+        prefs.edit().putFloat("player_side_inset_dp", v).apply()
+        _playerSideInset.value = v
+    }
+
+    fun getPlayerSideInset(): Float =
+        prefs.getFloat("player_side_inset_dp", DEFAULT_PLAYER_SIDE_INSET_DP)
+            .coerceIn(0f, PLAYER_SIDE_INSET_MAX_DP)
+
+    private val _playerSideInset = MutableStateFlow(getPlayerSideInset())
+
+    /** 播放页横屏控制条左右内缩的单一真源。 */
+    val playerSideInset: StateFlow<Float> = _playerSideInset.asStateFlow()
 
     /* ---------- Iwara 浏览模块偏好（客户端 tab 用，与上述互不影响） ---------- */
 
