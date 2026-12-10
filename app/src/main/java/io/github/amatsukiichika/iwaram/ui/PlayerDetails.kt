@@ -76,15 +76,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import io.github.amatsukiichika.iwaram.data.IwaraClient
+import io.github.amatsukiichika.iwaram.data.isEmbeddedVideo
+import io.github.amatsukiichika.iwaram.data.looksBlockedPrivate
 import io.github.amatsukiichika.iwaram.data.VideoEntity
 import io.github.amatsukiichika.iwaram.i18n.AppLanguage
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.i18n.trCount
 import io.github.amatsukiichika.iwaram.ui.components.AvatarImage
+import io.github.amatsukiichika.iwaram.ui.embeddedThumbnailUrl
 import io.github.amatsukiichika.iwaram.ui.components.PillSegment
 import io.github.amatsukiichika.iwaram.ui.components.PillSelector
 import io.github.amatsukiichika.iwaram.ui.components.R18Pill
 import io.github.amatsukiichika.iwaram.ui.components.horizontalSlideSpec
+import io.github.amatsukiichika.iwaram.ui.browse.LocalBlockedPrivateVideoIds
+import io.github.amatsukiichika.iwaram.ui.browse.LocalDownloadedIwaraIds
+import io.github.amatsukiichika.iwaram.ui.browse.LocalPrivateAccess
+import io.github.amatsukiichika.iwaram.ui.browse.privateAccessBlocked
 import io.github.amatsukiichika.iwaram.ui.browse.LocalShowR18Tag
 import io.github.amatsukiichika.iwaram.ui.browse.formatCount
 import java.time.Instant
@@ -606,19 +613,36 @@ private data class RelatedRowUi(
     val title: String,
     val author: String?,
     val meta: String?,
-    val thumbnail: String?
+    val thumbnail: String?,
+    /** 封面左上角的「私密 / 外嵌」角标（本地条目为空）。 */
+    val badges: List<VideoCoverBadge> = emptyList()
 )
 
 /** 「相关推荐」横排行：左 16:9 缩略图 + 右标题/作者·播放数。 */
 @Composable
 private fun RelatedRow(item: RelatedVideo, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val downloadedIds = LocalDownloadedIwaraIds.current
+    val blockedIds = LocalBlockedPrivateVideoIds.current
+    val privateAccess = LocalPrivateAccess.current
     val ui = when (item) {
         is RelatedVideo.Online -> RelatedRowUi(
             title = item.item.title.orEmpty(),
             author = item.item.user?.name,
             meta = item.item.numViews?.let { n -> "${formatCount(n)} " + trCount(n, "次播放", "view", "views") },
             thumbnail = IwaraClient.thumbnailUrl(item.item.file?.id)
+                ?: embeddedThumbnailUrl(item.item.embedUrl),
+            badges = videoCoverBadges(
+                privateBlocked = privateAccessBlocked(
+                    isPrivate = item.item.private == true,
+                    authorId = item.item.user?.id,
+                    confirmedBlocked = item.item.id?.let { blockedIds[it] == true } == true,
+                    looksBlocked = item.item.looksBlockedPrivate,
+                    access = privateAccess
+                ),
+                embedUrl = if (item.item.isEmbeddedVideo) item.item.embedUrl else null,
+                downloaded = item.item.id?.let { downloadedIds.contains(it) } == true
+            )
         )
         is RelatedVideo.Local -> RelatedRowUi(
             title = item.video.title.ifBlank { item.video.fileName },
@@ -648,6 +672,17 @@ private fun RelatedRow(item: RelatedVideo, onClick: () -> Unit) {
                     modifier = Modifier.matchParentSize(),
                     contentScale = ContentScale.Crop
                 )
+            }
+            if (ui.badges.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ui.badges.forEach { badge -> VideoCoverBadgePill(badge) }
+                }
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

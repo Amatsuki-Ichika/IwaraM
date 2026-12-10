@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,6 +43,11 @@ import com.kyant.backdrop.drawBackdrop
  * @param tint 图标色覆盖（默认按深/浅自动：浅色 onSurface 0.9 / 深色白 0.92）。
  * @param barRecipe true = 与底栏同一套配方（BAR 角色 + 只模糊、无折射）：播放页顶栏的两枚
  *   按钮用它，材质与底栏/全局不透明度实时联动；默认 false 走小圆钮配方（模糊 + 边缘折射）。
+ * @param fillAlphaScale 底色不透明度的额外系数（0f..1f，默认 1 = 原样）。播放页顶栏两枚按钮用
+ *   小于 1 的值把背景再压淡一档，尽量不挡视频画面；全局材质不透明度仍是唯一上限。
+ * @param backdropFrameAvailable 液态玻璃背景帧是否已就绪（绘制相位读取，null = 不检测）。
+ *   首帧/控制条刚重新显示时帧还没到，库的玻璃层画不出任何东西 —— 这里先用纯色圆底垫上，
+ *   图标不会"先出现、背景晚半拍"。
  */
 @Composable
 fun GlassRoundButton(
@@ -54,7 +60,9 @@ fun GlassRoundButton(
     iconSize: Dp = 24.dp,
     darkSurface: Boolean? = null,
     tint: Color? = null,
-    barRecipe: Boolean = false
+    barRecipe: Boolean = false,
+    fillAlphaScale: Float = 1f,
+    backdropFrameAvailable: (() -> Boolean)? = null
 ) {
     val cs = MaterialTheme.colorScheme
     val settings = LocalGlassSettings.current
@@ -73,17 +81,23 @@ fun GlassRoundButton(
         dark = !isLight,
         backdropActive = glassActive
     )
+    // 只缩放 alpha，颜色本身仍来自材质模块（一处定义）。
+    val fill = material.fill.copy(
+        alpha = material.fill.alpha * fillAlphaScale.coerceIn(0f, 1f)
+    )
     val iconTint = tint ?: if (isLight) cs.onSurface.copy(alpha = 0.9f)
     else Color.White.copy(alpha = 0.92f)
     val shape = CircleShape
+    // glassActive 已经包含 backdrop != null；单独存一份非空引用供 lambda 使用。
+    val activeBackdrop = backdrop
     val circle = Modifier
         .size(size)
         .then(
-            if (glassActive && backdrop != null) {
+            if (glassActive && activeBackdrop != null) {
                 // highlight=null（库默认边缘光 = 灰线，同底栏）；shadow=null（44dp 小圆不挂
                 // 24dp 大投影）；效果配方收敛在 GlassBackdrop 模块（同一份小圆钮配方）。
-                Modifier.drawBackdrop(
-                    backdrop = backdrop,
+                val glass = Modifier.drawBackdrop(
+                    backdrop = activeBackdrop,
                     shape = { shape },
                     highlight = null,
                     shadow = null,
@@ -93,10 +107,20 @@ fun GlassRoundButton(
                         if (barRecipe) glassBarEffects(material.blurRadius.toPx())
                         else glassPillEffects()
                     },
-                    onDrawSurface = { drawRect(color = material.fill) }
+                    onDrawSurface = { drawRect(color = fill) }
                 )
+                // 背景帧未就绪时垫同色圆底：玻璃层要等 PixelCopy 首帧，垫底让圆钮从第一帧
+                // 就有背景。绘制相位读 hasFrame，帧到达后这里自动停止重绘。
+                val fallback = if (backdropFrameAvailable != null) {
+                    Modifier.drawBehind {
+                        if (!backdropFrameAvailable()) drawCircle(color = fill)
+                    }
+                } else {
+                    Modifier
+                }
+                fallback.then(glass)
             } else {
-                Modifier.clip(shape).background(material.fill)
+                Modifier.clip(shape).background(fill)
             }
         )
     Box(

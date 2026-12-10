@@ -51,7 +51,12 @@ object IwaraSign {
         IwaraClient.fileHttp.newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IwaraSession.IwaraApiException(tr("解析播放地址失败（HTTP ${resp.code}）", "Failed to resolve the playback address (HTTP ${resp.code})"))
+                // 401/403 是权限问题（私密无权限/登录失效），与 5xx/429 的瞬时故障分开：
+                // 播放解析据此决定是否提示"私密需加好友"，下载的重解析也能据此区分。
+                throw IwaraSession.IwaraApiException(
+                    tr("解析播放地址失败（HTTP ${resp.code}）", "Failed to resolve the playback address (HTTP ${resp.code})"),
+                    isAuthError = resp.code == 401 || resp.code == 403
+                )
             }
             // JSON 解析在 try 中抛带上下文的异常：调用方（播放页/下载）已有 catch，
             // 直接抛出的 JsonSyntaxException 无上下文，排查时不知道是哪个地址解析失败。

@@ -50,7 +50,12 @@ data class OnlinePlayData(
     val url: String,
     val liked: Boolean,
     val qualities: List<QualityOption>,
-    val qualityName: String
+    val qualityName: String,
+    /**
+     * 外嵌视频的外部观看地址（非空 = 没有可播放流）。
+     * 只有详情接口才带 `embedUrl` 时走到这里；列表数据带 `embedUrl` 的由宿主直接打开外部应用。
+     */
+    val externalUrl: String? = null
 )
 
 /** 播放页「相关推荐」一次拉取的条数。 */

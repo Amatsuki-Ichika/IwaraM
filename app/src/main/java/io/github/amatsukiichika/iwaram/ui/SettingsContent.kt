@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.amatsukiichika.iwaram.LocalAppRepository
+import io.github.amatsukiichika.iwaram.data.PLAYER_SIDE_INSET_MAX_DP
 import io.github.amatsukiichika.iwaram.i18n.LanguageMode
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.browse.accentChipColors
@@ -307,6 +308,18 @@ internal fun PlaybackContent(
                 )
             }
         }
+        // 全屏（横屏）控制条左右内缩：适配圆角屏 / 挖孔屏 / 不同系统手势边距。
+        val sideInsetDp by vm.playerSideInsetFlow.collectAsStateWithLifecycle()
+        BarTuningCard(
+            title = tr("横屏控制条边距", "Landscape control margins"),
+            subtitle = tr(
+                "全屏播放时按钮与屏幕左右边缘的距离；圆角或挖孔屏可调大。",
+                "Distance between the fullscreen controls and the screen edges; increase it on curved or cut-out screens."
+            ),
+            value = sideInsetDp / PLAYER_SIDE_INSET_MAX_DP,
+            onValueChange = { vm.setPlayerSideInset(it * PLAYER_SIDE_INSET_MAX_DP) },
+            display = { "${(it * PLAYER_SIDE_INSET_MAX_DP).roundToInt()} dp" }
+        )
         AppEntryCard(
             title = tr("默认分辨率", "Default resolution")
         ) {

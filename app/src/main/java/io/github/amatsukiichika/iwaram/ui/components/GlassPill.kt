@@ -44,6 +44,19 @@ internal val R18_RED = Color(0xFFA03533)
 /** R18 文字色：M3 onErrorContainer 基线浅粉 #FFDAD6，作为红底上的固定文字色。 */
 internal val R18_TEXT = Color(0xFFFFDAD6)
 
+/* ---------- 视频封面内容角标（固定品牌/警示色，与 R18 红同属一类） ---------- */
+
+/** 私密受限：琥珀底 + 深色字，与 R18 红区分（表达"不可播放"而不是分级）。 */
+internal val PRIVATE_BADGE_AMBER = Color(0xFFF2B01E)
+
+/** 外嵌平台品牌色：只用于平台角标与无封面占位，不参与主题换色。 */
+internal val YOUTUBE_BRAND_RED = Color(0xFFC4302B)
+internal val BILIBILI_BRAND_PINK = Color(0xFFE45C86)
+internal val VIMEO_BRAND_BLUE = Color(0xFF1AB7EA)
+
+/** 浅色品牌底上的角标文字色。 */
+internal val COVER_BADGE_DARK_TEXT = Color(0xFF1A1A1A)
+
 /**
  * 封面左下角的发布日期：纯文字、无胶囊底，外加一层很淡的黑色柔边
  * （`Shadow(blurRadius=16f)`），在亮色封面上也能看清。

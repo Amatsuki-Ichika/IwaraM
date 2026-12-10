@@ -6,6 +6,7 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,12 @@ internal class PlayerLiveBackdrop : Backdrop {
     /** 每帧画面的位置都不一样，需要库把消费节点的 LayoutCoordinates 传进来。 */
     override val isCoordinatesDependent: Boolean get() = true
 
+    /**
+     * 是否已有一帧可画。播放页圆钮在**绘制相位**读它：还没有帧时先画纯色圆底，
+     * 避免控制条刚出现的那几帧只有图标、没有背景（用户反馈的"圆钮渲染延迟"）。
+     */
+    val hasFrame: Boolean get() = frameState.value != null
+
     fun publishFrame(frame: LiveVideoFrame?) {
         frameState.value = frame
     }
@@ -106,7 +113,7 @@ internal class PlayerLiveBackdrop : Backdrop {
  * 取播放页圆钮的实时玻璃背景源；非液态玻璃档 / API < 31 返回 null。
  *
  * @param playerView 读当前 PlayerView（组合期传入，随时可能从无到有）。
- * @param active 圆钮是否在屏（控制条可见）；false 时停止抓帧并清掉旧帧，不再有一条定时回读。
+ * @param active 圆钮是否在屏（控制条可见）；false 时停止抓帧，但保留最后一帧供再次显示时立即复用。
  */
 @OptIn(UnstableApi::class)
 @Suppress("UnsafeOptInUsageError") // lint 追踪不到 @Composable 函数体内的 @OptIn，兜底抑制
@@ -114,7 +121,7 @@ internal class PlayerLiveBackdrop : Backdrop {
 internal fun rememberPlayerLiveBackdrop(
     playerView: () -> PlayerView?,
     active: Boolean
-): Backdrop? {
+): PlayerLiveBackdrop? {
     if (!glassBackdropAvailable()) return null
     val backdrop = remember { PlayerLiveBackdrop() }
     val currentPlayerView by rememberUpdatedState(playerView)
@@ -123,56 +130,56 @@ internal fun rememberPlayerLiveBackdrop(
         val handler = Handler(Looper.getMainLooper())
         var bitmap: Bitmap? = null
         var image: ImageBitmap? = null
-        try {
-            while (isActive) {
-                val view = currentPlayerView()?.videoSurfaceView as? SurfaceView
-                if (view == null || !view.isAttachedToWindow || view.width <= 0 || view.height <= 0) {
-                    delay(CAPTURE_RETRY_MS)
-                    continue
+        while (isActive) {
+            val view = currentPlayerView()?.videoSurfaceView as? SurfaceView
+            if (view == null || !view.isAttachedToWindow || view.width <= 0 || view.height <= 0) {
+                delay(CAPTURE_RETRY_MS)
+                continue
+            }
+            val longest = max(view.width, view.height)
+            val scale = CAPTURE_MAX_DIMENSION.toFloat() / longest
+            val frameWidth = (view.width * scale).roundToInt().coerceIn(1, CAPTURE_MAX_DIMENSION)
+            val frameHeight = (view.height * scale).roundToInt().coerceIn(1, CAPTURE_MAX_DIMENSION)
+            val current = bitmap
+            if (current == null || current.width != frameWidth || current.height != frameHeight) {
+                bitmap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
+                image = bitmap.asImageBitmap()
+            }
+            val dest = bitmap
+            val frameImage = image ?: continue
+            // SurfaceView 的 PixelCopy 会把源画面缩放到目标位图尺寸（官方文档明示），
+            // 因此降采样在拷贝阶段完成，不用再自己缩一次。
+            val captured = runCatching {
+                suspendCancellableCoroutine { continuation ->
+                    PixelCopy.request(view, dest, { result ->
+                        if (continuation.isActive) {
+                            continuation.resume(result == PixelCopy.SUCCESS)
+                        }
+                    }, handler)
                 }
-                val longest = max(view.width, view.height)
-                val scale = CAPTURE_MAX_DIMENSION.toFloat() / longest
-                val frameWidth = (view.width * scale).roundToInt().coerceIn(1, CAPTURE_MAX_DIMENSION)
-                val frameHeight = (view.height * scale).roundToInt().coerceIn(1, CAPTURE_MAX_DIMENSION)
-                val current = bitmap
-                if (current == null || current.width != frameWidth || current.height != frameHeight) {
-                    bitmap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
-                    image = bitmap.asImageBitmap()
-                }
-                val dest = bitmap ?: continue
-                val frameImage = image ?: continue
-                // SurfaceView 的 PixelCopy 会把源画面缩放到目标位图尺寸（官方文档明示），
-                // 因此降采样在拷贝阶段完成，不用再自己缩一次。
-                val captured = runCatching {
-                    suspendCancellableCoroutine { continuation ->
-                        PixelCopy.request(view, dest, { result ->
-                            if (continuation.isActive) {
-                                continuation.resume(result == PixelCopy.SUCCESS)
-                            }
-                        }, handler)
-                    }
-                }.getOrDefault(false)
-                if (captured) {
-                    val location = IntArray(2)
-                    view.getLocationInWindow(location)
-                    backdrop.publishFrame(
-                        LiveVideoFrame(
-                            image = frameImage,
-                            surfaceInWindow = IntRect(
-                                location[0],
-                                location[1],
-                                location[0] + view.width,
-                                location[1] + view.height
-                            )
+            }.getOrDefault(false)
+            if (captured) {
+                val location = IntArray(2)
+                view.getLocationInWindow(location)
+                backdrop.publishFrame(
+                    LiveVideoFrame(
+                        image = frameImage,
+                        surfaceInWindow = IntRect(
+                            location[0],
+                            location[1],
+                            location[0] + view.width,
+                            location[1] + view.height
                         )
                     )
-                }
-                delay(CAPTURE_INTERVAL_MS)
+                )
             }
-        } finally {
-            // 离开组合/停止抓帧时立刻松掉位图引用（按钮随后可能被绘制一帧，不能再画旧帧）。
-            backdrop.publishFrame(null)
+            delay(CAPTURE_INTERVAL_MS)
         }
+    }
+    // 只在真正离开播放页时松掉位图引用。控制条隐藏（active=false）时**保留最后一帧**：
+    // 再次点出控制条直接用上一帧（≤100ms，模糊后不可辨），圆钮背景不用等下一次 PixelCopy。
+    DisposableEffect(backdrop) {
+        onDispose { backdrop.publishFrame(null) }
     }
     return backdrop
 }

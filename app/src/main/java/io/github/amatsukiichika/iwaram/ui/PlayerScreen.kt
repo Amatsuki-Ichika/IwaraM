@@ -152,6 +152,13 @@ fun PlayerScreen(
     onPlaybackPosition: (Long) -> Unit = {},
     /** 进出场动画是否正在播（宿主 visibleState 下发）：动画中圆角可见，静止后收成直角。 */
     pageAnimating: Boolean = false,
+    /**
+     * 宿主是否仍把本页当作"正在播放"（= 播放页未关闭）。
+     *
+     * false 时（关页动画刚开始那一帧）立即暂停：删除正在播放的视频前会先关页，
+     * 不能让声音陪着 320ms 的退场动画继续播。被上层页盖住的暂停另见 [covered]。
+     */
+    active: Boolean = true,
     onSelectAuthor: (String) -> Unit = {},
     onSelectTag: (String) -> Unit = {},
     onSelectFolder: (String) -> Unit = {},
@@ -179,6 +186,11 @@ fun PlayerScreen(
      * 断连、私密视频、外嵌视频都走这条路，是否退出不强制（详情页还有"打开原视频"可用）。
      */
     resolveError: String? = null,
+    /**
+     * 解析发现是**外嵌视频**时给出的外部观看地址（YouTube 等）。
+     * 非空时错误面板多一个「打开外嵌视频」按钮，点了交给系统浏览器/对应应用。
+     */
+    resolveExternalUrl: String? = null,
     /** 页内错误面板的「重试」：重新解析播放地址。 */
     onRetryResolve: (() -> Unit)? = null,
     /**
@@ -215,7 +227,9 @@ fun PlayerScreen(
     val activity = remember { context.findActivity() }
     // 登记"播放页当前挂着哪份本地文件"：删除路径据此拒绝删正在播放的那一份。
     // 必须放在页面级：详情区在全屏时被移除，登记若跟着详情区销毁，全屏下就能删掉正在播放的文件。
-    DisposableEffect(video.localUri) {
+    // entryToken 也是 key：宿主关页时会同步清空登记（删除正在播放的视频前先结束播放），
+    // 在退场动画窗口里重新打开同一支视频必须重新登记，否则删除守卫会漏掉它。
+    DisposableEffect(entryToken, video.localUri) {
         LocalPlayback.currentUri = video.localUri.takeIf { it.isNotBlank() }
         onDispose { LocalPlayback.currentUri = null }
     }
@@ -270,6 +284,10 @@ fun PlayerScreen(
     // 只暂停、不自动恢复 —— 返回播放页后保持暂停，由用户决定继续（与顶栏返回"暂停并退出"同一意图）。
     LaunchedEffect(covered) {
         if (covered) currentPlayer.pause()
+    }
+    // 宿主关页（含删除前的主动结束播放）当帧就停声：退场动画还要播 320ms，声音不等它。
+    LaunchedEffect(active) {
+        if (!active) currentPlayer.pause()
     }
     // 性能时间线——「点击」→「组合完成」→「prepare」→「首帧」，四点连起来定位卡在哪。
     var composeLogged by remember(playerEpoch) { mutableStateOf(false) }
@@ -1070,6 +1088,7 @@ fun PlayerScreen(
         srModel = srModel,
         playError = playError,
         resolveError = resolveError,
+        resolveExternalUrl = resolveExternalUrl,
         debugDetails = debugDetails,
         videoWidth = videoWidth,
         videoHeight = videoHeight,

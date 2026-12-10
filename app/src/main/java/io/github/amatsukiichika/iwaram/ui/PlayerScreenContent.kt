@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -110,6 +111,8 @@ internal fun PlayerContent(
     srModel: String,
     playError: PlayerErrorUi?,
     resolveError: String?,
+    /** 外嵌视频的外部观看地址；非空时解析失败面板提供「打开外嵌视频」。 */
+    resolveExternalUrl: String?,
     debugDetails: Boolean,
     videoWidth: Int?,
     videoHeight: Int?,
@@ -146,6 +149,8 @@ internal fun PlayerContent(
 ) {
     // 源文件管理面板的开关：只在用户点菜单里的「管理源文件…」时打开。
     var showSources by remember { mutableStateOf(false) }
+    // 外嵌视频的「打开外嵌视频」：交给系统浏览器/对应应用。
+    val context = LocalContext.current
 
     // 播放器视图实例：PlayerView 由 [VideoSurfaceBox] 的 AndroidView 创建，父级要拿它做
     //   PixelCopy 抓帧（视频画在 SurfaceView 上，Compose 自身录不到像素）。
@@ -269,6 +274,13 @@ internal fun PlayerContent(
                         message = msg,
                         debugDetails = debugDetails,
                         onRetryResolve = onRetryResolve,
+                        // 外嵌视频没有可播放流：打开外部应用后关掉播放页，不留一个永远转圈的页面。
+                        onOpenExternal = resolveExternalUrl?.let { url ->
+                            {
+                                openInBrowser(context, url)
+                                onBack()
+                            }
+                        },
                         onBack = onBack,
                         modifier = Modifier.align(Alignment.Center)
                     )
@@ -309,6 +321,8 @@ internal fun PlayerContent(
                     isFullscreen = isFullscreen,
                     onMore = onOpenMore,
                     backdrop = playerTopBarBackdrop,
+                    // 首帧 PixelCopy 到达前先垫纯色圆底：圆钮不再"图标先出、背景晚半拍"。
+                    backdropFrameAvailable = playerTopBarBackdrop?.let { b -> { b.hasFrame } },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .zIndex(1f)

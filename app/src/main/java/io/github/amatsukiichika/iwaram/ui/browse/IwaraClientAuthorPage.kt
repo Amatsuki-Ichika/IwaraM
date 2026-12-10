@@ -115,38 +115,137 @@ private fun IwaraClientViewModel.clearFollowSeedFailure() {
 }
 
 /**
- * 关注列表打底：最多翻 5 页「我关注了谁」记进 [IwaraClientViewModel.followStates]，
- * 否则已关注的作者会先显示成「关注」。
+ * 关注/好友列表打底：最多翻 5 页「我关注了谁」记进 [IwaraClientViewModel.followStates]，
+ * 并把好友作者记进 [IwaraClientViewModel.friendStates]（私密视频访问权）。
  *
+ * 好友只认 iwara 的真实好友关系（`/user/{我}/friends`）。**不接受"互相关注"近似**：
+ * 互关与好友是两套关系，用互关推断会把能播/不能播的私密视频都判错。
  * 并发调用只真正发一轮请求（single-flight）；失败后 5 分钟内不再重试
  * （[FOLLOW_SEED_RETRY_COOLDOWN_MS]），冷却过后自动允许重来 —— 失败不会把关注按钮永久卡死。
  */
 internal suspend fun IwaraClientViewModel.ensureFollowStatesSeeded() {
-    if (followSeeded) return
-    val myId = _session.value.userId.takeIf { it.isNotBlank() } ?: return
-    if (!followSeedRetryAllowed(followSeedFailureAt(myId), System.currentTimeMillis())) return
+    if (followSeeded && friendsSeeded) return
     followSeedMutex.withLock {
         // 等锁期间可能已经打底完成 / 刚失败进冷却：再判一次，保证并发只真正发一轮。
-        if (followSeeded) return
-        if (!followSeedRetryAllowed(followSeedFailureAt(myId), System.currentTimeMillis())) return
-        runCatching {
-            for (page in 0 until IwaraClientViewModel.FOLLOW_SEED_MAX_PAGES) {
-                val edges: List<IwaraFollowEdge> = authorPageCall {
-                    it.following(myId, page, IwaraClientViewModel.PAGE_LIMIT).results.orEmpty()
+        if (followSeeded && friendsSeeded) return
+        // 等锁期间也可能换了账号：代际先取、账号 id 后读——中途登出会让 id 变空，
+        // 中途换号会让代际对不上，两条都不会把上一个账号的结果写进新会话。
+        val epoch = sessionEpoch.get()
+        val myId = _session.value.userId.takeIf { it.isNotBlank() } ?: return
+        if (accountResultIsStale(epoch, sessionEpoch.get())) return
+        // 好友打底与关注列表相互独立：关注列表失败不能连带跳过好友判定。
+        if (!friendsSeeded) seedFriendAccess(myId, epoch)
+        if (!followSeeded &&
+            followSeedRetryAllowed(followSeedFailureAt(myId), System.currentTimeMillis())
+        ) {
+            runCatching {
+                for (page in 0 until IwaraClientViewModel.FOLLOW_SEED_MAX_PAGES) {
+                    val edges: List<IwaraFollowEdge> = authorPageCall {
+                        it.following(myId, page, IwaraClientViewModel.PAGE_LIMIT).results.orEmpty()
+                    }
+                    // 请求期间登出/换号：停止翻页，且不置 followSeeded（新账号要重拉自己的）。
+                    if (accountResultIsStale(epoch, sessionEpoch.get())) return@runCatching
+                    edges.mapNotNull { e -> e.asAccount()?.id }.forEach { id -> followStates[id] = true }
+                    // 不满一页说明到底了（与 loadFollowing 的判定一致）。
+                    if (edges.size < IwaraClientViewModel.PAGE_LIMIT) break
                 }
-                edges.mapNotNull { e -> e.asAccount()?.id }.forEach { id -> followStates[id] = true }
-                // 不满一页说明到底了（与 loadFollowing 的判定一致）。
-                if (edges.size < IwaraClientViewModel.PAGE_LIMIT) break
+                if (accountResultIsStale(epoch, sessionEpoch.get())) return@runCatching
+                followSeeded = true
+                clearFollowSeedFailure()
+            }.onFailure {
+                // 取消原样上抛：打底只是尽力而为，但不能把取消伪装成"打底失败"记进日志。
+                if (it is CancellationException) throw it
+                recordFollowSeedFailure(myId)
+                DiagLog.log("Follow", "关注列表打底失败: ${it.message ?: it.javaClass.simpleName}")
             }
-            followSeeded = true
-            clearFollowSeedFailure()
-        }.onFailure {
-            // 取消原样上抛：打底只是尽力而为，但不能把取消伪装成"打底失败"记进日志。
-            if (it is CancellationException) throw it
-            recordFollowSeedFailure(myId)
-            DiagLog.log("Follow", "关注列表打底失败: ${it.message ?: it.javaClass.simpleName}")
         }
     }
+}
+
+/**
+ * 好友列表打底（私密视频访问权）：只认 `GET /user/{我}/friends`。
+ *
+ * 成功才置 [IwaraClientViewModel.friendsSeeded]：列表里的私密视频据此在**加载时**立即判断
+ * "好友可播 / 非好友受限"，不必点进播放页等 403。端点不可用时保持未打底，
+ * 封面不按"非好友"推断，避免把能播的私密视频误标 —— 互关不等于好友，不做近似。
+ *
+ * 好友可能超过一页：按服务端 `count` 一直翻到末尾，最多
+ * [IwaraClientViewModel.FRIEND_SEED_MAX_PAGES] 页。翻到上限仍未到底时
+ * [IwaraClientViewModel.friendsComplete] 保持 false，未知作者不再按"非好友"锁定；
+ * 已知好友仍然豁免 —— 宁可不标，也不把能播的视频标错。
+ *
+ * [epoch] 由 [ensureFollowStatesSeeded] 在持锁后捕获：网络期间登出/换号，整份结果丢弃。
+ * 策略与取舍见 docs/decisions/0048-private-video-access-from-friends.md。
+ */
+private suspend fun IwaraClientViewModel.seedFriendAccess(myId: String, epoch: Long) {
+    if (friendsSeeded) return
+    if (System.currentTimeMillis() < friendSeedRetryAtMs) return
+    val seed = try {
+        val ids = LinkedHashSet<String>()
+        var complete = false
+        for (page in 0 until IwaraClientViewModel.FRIEND_SEED_MAX_PAGES) {
+            val response = authorPageCall {
+                it.friends(myId, page, IwaraClientViewModel.PAGE_LIMIT)
+            }
+            // 2xx 但结构不符（缺少 results）按失败处理：不能当成"没有好友"，
+            // 否则每一支私密视频都会被判成非好友而锁上。
+            val edges = response.results ?: error("/friends response has no results")
+            edges.mapNotNullTo(ids) { e -> e.asAccount()?.id }
+            if (friendPageReachedEnd(
+                    fetchedCount = ids.size,
+                    pageSize = edges.size,
+                    totalCount = response.count,
+                    pageLimit = IwaraClientViewModel.PAGE_LIMIT
+                )
+            ) {
+                complete = true
+                break
+            }
+        }
+        FriendSeedResult(ids.toList(), complete)
+    } catch (t: Throwable) {
+        if (t is CancellationException) throw t
+        // 端点不存在 / 网络失败都走这里：记录原因（诊断面板可查），冷却后重试。
+        DiagLog.log("Follow", "好友列表打底失败: ${t.message ?: t.javaClass.simpleName}")
+        friendSeedRetryAtMs = System.currentTimeMillis() + FOLLOW_SEED_RETRY_COOLDOWN_MS
+        return
+    }
+    // 网络期间登出/换号：结果属于上一个账号，整份丢弃；新账号会重新打底。
+    if (!applyFriendSeedResult(epoch, sessionEpoch.get(), seed.ids, friendStates)) return
+    friendsSeeded = true
+    friendsComplete = seed.complete
+}
+
+/** 好友列表打底结果：id 集合 + 是否已完整翻到末尾。 */
+private data class FriendSeedResult(val ids: List<String>, val complete: Boolean)
+
+/**
+ * 这一页之后好友列表是否已经到底（纯函数，单测见 IwaraClientResponseTest）。
+ *
+ * 满页不等于到底：服务端给了总数就按总数判断，否则只有不满一页才算到底。
+ * 翻到页数上限仍未到底时由调用方按"列表不完整"处理。
+ */
+internal fun friendPageReachedEnd(
+    fetchedCount: Int,
+    pageSize: Int,
+    totalCount: Int?,
+    pageLimit: Int
+): Boolean = pageSize < pageLimit || (totalCount != null && fetchedCount >= totalCount)
+
+/**
+ * 把好友 id 写进账号级状态；代际已变（登出/换号）时整份丢弃并返回 false。
+ * 纯状态操作，单测见 AccountScopedStateResetTest。
+ */
+internal fun applyFriendSeedResult(
+    capturedEpoch: Long,
+    currentEpoch: Long,
+    friendIds: Collection<String>,
+    friendStates: MutableMap<String, Boolean>
+): Boolean {
+    if (accountResultIsStale(capturedEpoch, currentEpoch)) return false
+    friendStates.clear()
+    friendIds.forEach { id -> friendStates[id] = true }
+    return true
 }
 
 /**
@@ -164,6 +263,8 @@ fun IwaraClientViewModel.loadProfile(
     onDone: (IwaraProfileData?, String?) -> Unit
 ) {
     (scope ?: viewModelScope).launch {
+        // 关注态写回属于账号级状态：资料/打底期间换号，结果不能落进新会话。
+        val epoch = sessionEpoch.get()
         if (target.unavailable) {
             onDone(null, null)
             return@launch
@@ -173,14 +274,18 @@ fun IwaraClientViewModel.loadProfile(
         val handle = target.handle
         if (handle == null) {
             // 只有 UUID：不用查资料；页面用 contentId 拉内容，打底在后台补齐关注态。
-            target.uid?.let { followStates[it] = followStates[it] ?: false }
+            target.uid?.let { id ->
+                writeIfCurrentAccount(epoch) { followStates[id] = followStates[id] ?: false }
+            }
             onDone(null, null)
             return@launch
         }
         try {
             val profile = requestIwaraProfile(handle)
             seed.join()
-            (profile.uid ?: target.uid)?.let { followStates[it] = followStates[it] ?: false }
+            (profile.uid ?: target.uid)?.let { id ->
+                writeIfCurrentAccount(epoch) { followStates[id] = followStates[id] ?: false }
+            }
             onDone(profile, null)
         } catch (t: Throwable) {
             if (t is CancellationException) throw t

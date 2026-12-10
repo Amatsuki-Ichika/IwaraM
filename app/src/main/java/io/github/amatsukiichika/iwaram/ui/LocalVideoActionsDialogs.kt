@@ -25,7 +25,12 @@ internal fun LocalVideoActionsDialogs(
     vm: VideoViewModel,
     onDismissLink: () -> Unit,
     onDismissRemove: () -> Unit,
-    onDismissDelete: () -> Unit
+    onDismissDelete: () -> Unit,
+    /**
+     * 要删的正是正在播放的那一份文件时，先结束播放并关页（回到下层页面）。
+     * 播放登记在关页时同步清空，删除守卫因此放行；不先关页就只能拒绝删除。
+     */
+    onClosePlayer: () -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -88,6 +93,8 @@ internal fun LocalVideoActionsDialogs(
             confirmText = tr("彻底删除", "Delete permanently"),
             onConfirm = {
                 onDismissDelete()
+                // 删正在播放的视频：先结束播放并关页，再删 —— 不再要求用户手动退出播放页。
+                if (LocalPlayback.currentUri == target.localUri) onClosePlayer()
                 vm.permanentlyDelete(target) { error ->
                     if (error != null) Toast.makeText(context, error, Toast.LENGTH_LONG).show()
                 }

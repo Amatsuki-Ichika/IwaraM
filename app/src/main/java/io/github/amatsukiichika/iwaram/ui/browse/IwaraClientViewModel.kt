@@ -277,6 +277,11 @@ class IwaraClientViewModel(internal val app: IwaraApp) : ViewModel() {
         followStates.clear()
         followSeeded = false
         likeStates.clear()
+        blockedPrivateVideoIds.clear()
+        friendStates.clear()
+        friendsSeeded = false
+        friendsComplete = false
+        friendSeedRetryAtMs = 0L
     }
 
     fun dismissSessionMessage() {
@@ -820,6 +825,39 @@ class IwaraClientViewModel(internal val app: IwaraApp) : ViewModel() {
     /** 账号 id -> 是否已关注。 */
     val followStates = mutableStateMapOf<String, Boolean>()
 
+    /**
+     * 本次会话里**已确认无权限播放**的私密视频 id。
+     *
+     * 只收"解析/播放实际被 401/403 拒绝"或"详情明确无播放文件"的视频：好友可访问的私密视频
+     * 解析成功、不进这里。封面据此决定是否显示「私密」锁标 —— 能播的视频永远不提示。
+     * 换号/登出时清空（权限属于账号，不能跨账号沿用）。
+     */
+    val blockedPrivateVideoIds = mutableStateMapOf<String, Boolean>()
+
+    /**
+     * 我加为好友的作者 id（私密视频的访问权）。
+     *
+     * 只认 `/user/{我}/friends` 的真实好友关系（互关与好友是两套关系，不做近似）。
+     * 列表加载时据此立即判断私密视频是否有权限，不需要点进播放页。
+     */
+    val friendStates = mutableStateMapOf<String, Boolean>()
+
+    /** 好友列表是否已完成打底；false 时封面不按"非好友"推断，避免误报。 */
+    var friendsSeeded by mutableStateOf(false)
+        internal set
+
+    /**
+     * 好友列表是否**完整**翻到了末尾。
+     *
+     * false 表示只拿到前几页（或还没打底）：此时未知作者按"未知"处理，不显示锁标；
+     * 已知好友仍然豁免。用途见 [privateAccessBlocked]。
+     */
+    var friendsComplete by mutableStateOf(false)
+        internal set
+
+    /** 好友打底失败后的冷却截止（毫秒），避免每次开页都重试。 */
+    internal var friendSeedRetryAtMs = 0L
+
     /* ---------- 评论 ---------- */
 
     data class CommentsState(
@@ -879,6 +917,13 @@ class IwaraClientViewModel(internal val app: IwaraApp) : ViewModel() {
          * 但能避免关注上千人时进页要等一长串请求。
          */
         internal const val FOLLOW_SEED_MAX_PAGES = 5
+
+        /**
+         * 「好友列表打底」最多翻几页（每页 [PAGE_LIMIT] 条）。
+         * 好友决定私密视频的访问权，漏掉一个就会把能播的视频误标成受限，所以比关注列表更宽；
+         * 翻到上限仍未到底时按"列表不完整"处理（不按非好友锁定），见 `friendsComplete`。
+         */
+        internal const val FRIEND_SEED_MAX_PAGES = 20
     }
 }
 
@@ -890,6 +935,16 @@ class IwaraClientViewModel(internal val app: IwaraApp) : ViewModel() {
  */
 internal fun accountResultIsStale(capturedEpoch: Long, currentEpoch: Long): Boolean =
     capturedEpoch != currentEpoch
+
+/**
+ * 账号级状态写入守卫：代际已变（登出/换号）就不执行 [block]。
+ *
+ * 网络回调里所有"属于当前账号"的写入（关注、好友、私密受限标记）都必须过这一道，
+ * 否则上一个账号的迟到结果会落进新会话（见 docs/decisions/0006-account-scoped-state.md）。
+ */
+internal inline fun IwaraClientViewModel.writeIfCurrentAccount(epoch: Long, block: () -> Unit) {
+    if (!accountResultIsStale(epoch, sessionEpoch.get())) block()
+}
 
 /** 评论状态的槽位键：目标类型 + 目标 id。 */
 internal fun commentsKey(type: String, targetId: String): String = "$type|$targetId"

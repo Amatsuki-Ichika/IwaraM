@@ -26,7 +26,11 @@ look pasted on rather than part of the same material system as the floating navi
   `PixelCopy.request` into an ARGB bitmap whose longest side is 360 px, at about 10 fps
   (`CAPTURE_INTERVAL_MS = 100`). PixelCopy scales the source into the destination bitmap, so the
   downscale costs nothing extra. Capturing runs only while the controls are visible; hiding them
-  stops the loop and drops the frame.
+  stops the loop but keeps the last frame, so the next reveal paints its backdrop on the first
+  frame. Leaving the player page drops it.
+- The player's top bar applies a local fill-alpha scale (`PLAYER_ROUND_BUTTON_FILL_SCALE = 0.45`)
+  on top of the global glass fill: the buttons sit directly on video and are deliberately more
+  transparent than the navigation bar they otherwise match.
 - `PlayerLiveBackdrop` is coordinates-dependent: when the glass library records a button layer it
   hands over the button's window bounds, and `playerBackdropDrawPlan` (pure, unit-tested) maps the
   button (plus the library's recording padding) onto the right rectangle of the captured frame. A
@@ -51,7 +55,12 @@ look pasted on rather than part of the same material system as the floating navi
 ## Consequences
 
 - While the controls are visible the app performs one GPU readback of a 360 px frame per 100 ms and
-  keeps one small bitmap (~0.5 MB). When the controls hide, both stop.
+  keeps one small bitmap (~0.5 MB). When the controls hide, the loop stops but the last bitmap is
+  kept until the player page leaves, so a reveal has a backdrop immediately. Switching videos can
+  therefore show the previous video's frame behind the buttons for up to one capture interval.
+- The top bar's fill is the global glass fill multiplied by a player-specific alpha scale; other
+  glass surfaces continue to track the global setting directly, so changing the setting still
+  changes the buttons in the same direction.
 - The frame lags the video by up to one capture interval. Blur and the button size hide it.
 - A SurfaceView is required; if the player is ever moved to TextureView or a secure surface,
   `PixelCopy` fails and the buttons fall back to colour-only translucency.

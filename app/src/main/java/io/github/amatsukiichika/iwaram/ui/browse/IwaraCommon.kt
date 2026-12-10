@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -22,6 +23,56 @@ import io.github.amatsukiichika.iwaram.i18n.tr
  * 用 CompositionLocal 下发，免得把它逐层穿过 4 个在线网格 + 搜索 + 作者页的所有调用点。
  */
 val LocalDownloadedIwaraIds = compositionLocalOf { emptySet<String>() }
+
+/**
+ * 本次会话已**确认无权限播放**的私密视频（id -> true）。
+ *
+ * 只收实际解析/播放被 401/403 拒绝、或详情明确没有播放文件的视频；好友可访问的私密视频
+ * 解析成功、不会进集合。封面角标据此只在"确实进不去"时显示锁标。
+ */
+val LocalBlockedPrivateVideoIds = compositionLocalOf { emptyMap<String, Boolean>() }
+
+/**
+ * 私密视频访问权快照（由 MainActivity 根部下发，账号级状态）：
+ * 当前账号 id + 好友作者集合 + 好友列表是否**完整**已知。
+ *
+ * 列表项自带 `private` 标记（iwara 的私密横幅），加载时用这里的资料**立即**判断
+ * 自己/好友 → 不提示，非好友 → 显示锁标；好友列表未知或只拉到前几页时，
+ * 未知作者只按"确认被拒/无封面"判断，已知好友仍然豁免。
+ */
+@Immutable
+data class PrivateAccessState(
+    val currentUserId: String? = null,
+    val friendAuthorIds: Map<String, Boolean> = emptyMap(),
+    val friendsKnown: Boolean = false
+)
+
+val LocalPrivateAccess = compositionLocalOf { PrivateAccessState() }
+
+/**
+ * 私密视频是否按"无权限"提示（纯函数，单测见 VideoCardModelTest）。
+ *
+ * 顺序很重要：本人/好友可访问的视频**即使**没有封面或曾被拒也不提示；
+ * 好友列表未知或只拉到前几页时只采信 [confirmedBlocked]/[looksBlocked]，
+ * 避免把能播的视频标成受限。
+ */
+internal fun privateAccessBlocked(
+    isPrivate: Boolean,
+    authorId: String?,
+    confirmedBlocked: Boolean,
+    looksBlocked: Boolean,
+    access: PrivateAccessState
+): Boolean {
+    if (!isPrivate && !confirmedBlocked) return false
+    val me = access.currentUserId
+    if (me != null && authorId != null && authorId == me) return false
+    // 好友豁免只看"这个作者在不在好友表里"，与列表是否完整无关：
+    // 只拉到前几页时，已知好友同样不能被误标。
+    if (authorId != null && access.friendAuthorIds[authorId] == true) return false
+    if (confirmedBlocked || looksBlocked) return true
+    if (!isPrivate || !access.friendsKnown || authorId == null) return false
+    return true
+}
 
 /** 是否显示 R18 角标（设置里的独立开关；本地卡/在线卡共用）。 */
 val LocalShowR18Tag = compositionLocalOf { true }
@@ -108,6 +159,13 @@ data class IwaraNavActions(
      * 在线卡片给的是 tag 标识、本地卡片给的是 tag 名字，不能按当前 tab 猜。
      */
     val openTagVideos: (tag: String, online: Boolean) -> Unit,
+    /**
+     * 结束播放并关掉播放页（回到下层页面）。
+     *
+     * 用于"删除正在播放的视频"：先关页结束播放（清播放登记、当帧静音），
+     * 再执行删除；否则删除守卫会以"正在播放"拒绝，用户被迫先手动退出。
+     */
+    val closePlayer: () -> Unit,
     val close: () -> Unit
 )
 

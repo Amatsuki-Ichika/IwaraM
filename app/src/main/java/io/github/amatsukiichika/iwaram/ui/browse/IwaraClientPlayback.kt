@@ -40,6 +40,7 @@ import io.github.amatsukiichika.iwaram.data.selectPlaybackQuality
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.DiagLog
 import io.github.amatsukiichika.iwaram.ui.QualityOption
+import io.github.amatsukiichika.iwaram.ui.externalEmbedUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,13 +63,21 @@ import kotlinx.coroutines.withContext
      */
 fun IwaraClientViewModel.loadVideoOnlineState(iwaraId: String, scope: CoroutineScope? = null, onResult: (LocalOnlineState?, String?) -> Unit) {
         (scope ?: viewModelScope).launch {
+            // 点赞/关注都是账号级状态：请求期间登出/换号，结果必须整份丢弃。
+            val epoch = sessionEpoch.get()
             try {
                 val detail = IwaraClient.call { it.video(iwaraId) }
+                if (accountResultIsStale(epoch, sessionEpoch.get())) return@launch
                 val liked = detail.liked == true
                 likeStates[likeKey("video", iwaraId)] = liked
                 // 同 loadProfile：先给关注状态打底，避免把"已关注"显示成"关注"。
                 ensureFollowStatesSeeded()
-                detail.user?.id?.let { followStates[it] = followStates[it] ?: false }
+                detail.user?.id?.let { authorId ->
+                    writeIfCurrentAccount(epoch) {
+                        followStates[authorId] = followStates[authorId] ?: false
+                    }
+                }
+                if (accountResultIsStale(epoch, sessionEpoch.get())) return@launch
                 onResult(
                     LocalOnlineState(
                         liked = liked,
@@ -196,33 +205,62 @@ fun IwaraClientViewModel.resolveOnlineUrl(
     ) {
         val id = video.id ?: run { onResult(null, tr("视频数据异常", "Invalid video data")); return }
         (scope ?: viewModelScope).launch {
+            // 本次解析所属的账号代际：点赞/关注/私密受限标记都是账号级状态，
+            // 解析期间登出或换号，迟到的结果不能写进新会话。
+            val epoch = sessionEpoch.get()
+            // 详情在 try 里取、catch 里也要读：用于区分"私密无权限"与普通网络错误。
+            var detail: IwaraVideoItem? = null
             try {
                 // 详情现取：fileUrl 带时效签名，不能复用列表数据。
-                val detail = IwaraClient.call { it.video(id) }
-                likeStates[likeKey("video", id)] = detail.liked == true
+                val loaded = IwaraClient.call { it.video(id) }
+                detail = loaded
+                writeIfCurrentAccount(epoch) { likeStates[likeKey("video", id)] = loaded.liked == true }
                 // 关注态打底放在解析之后单独跑：它最多要翻 5 页关注列表，塞进主链路会把
                 // "点开即播"拖慢好几拍。本地视频路径（loadVideoOnlineState）早有这一步，
                 // 纯在线路径此前漏了 —— 已关注的作者在播放页显示成「关注」，
                 // 用户第一下点击反而是去关注，而不是取消关注。
-                detail.user?.id?.let { authorId ->
+                loaded.user?.id?.let { authorId ->
                     viewModelScope.launch {
                         ensureFollowStatesSeeded()
-                        followStates[authorId] = followStates[authorId] ?: false
+                        writeIfCurrentAccount(epoch) {
+                            followStates[authorId] = followStates[authorId] ?: false
+                        }
                     }
                 }
-                val fileUrl = detail.fileUrl
+                val fileUrl = loaded.fileUrl
                 if (fileUrl.isNullOrBlank()) {
-                    onResult(
-                        null,
-                        if (detail.embedUrl != null) {
-                            tr(
-                                "该视频为外嵌内容，可在详情里用「打开原视频」观看",
-                                "This video is embedded — open it via “Open original video” in the details"
-                            )
-                        } else {
-                            tr("该视频没有可播放的文件", "This video has no playable file")
+                    val external = externalEmbedUrl(loaded.embedUrl)
+                    if (external != null) {
+                        // 外嵌视频（YouTube 等）没有可播放流：把外部地址交给宿主打开。
+                        // 这次也算"能访问"：撤销此前可能留下的私密受限标记。
+                        writeIfCurrentAccount(epoch) { blockedPrivateVideoIds.remove(id) }
+                        onResult(
+                            OnlinePlayData(
+                                url = "",
+                                liked = loaded.liked == true,
+                                qualities = emptyList(),
+                                qualityName = "",
+                                externalUrl = external
+                            ),
+                            null
+                        )
+                    } else {
+                        val privateVideo = loaded.private == true || video.private == true
+                        if (privateVideo) {
+                            writeIfCurrentAccount(epoch) { blockedPrivateVideoIds[id] = true }
                         }
-                    )
+                        onResult(
+                            null,
+                            if (privateVideo) {
+                                tr(
+                                    "该视频为私密，需与作者成为好友后才能播放",
+                                    "This video is private; become friends with the author to watch it"
+                                )
+                            } else {
+                                tr("该视频没有可播放的文件", "This video has no playable file")
+                            }
+                        )
+                    }
                     return@launch
                 }
                 // 签名地址缓存优先：预取（开播 / 下一集）或上一次解析留下的地址直接可用，
@@ -250,12 +288,39 @@ fun IwaraClientViewModel.resolveOnlineUrl(
                 val chosenName = chosen.name.ifBlank { tr("未知", "Unknown") }
                 val options = qualities.map { q -> QualityOption(q.name.ifBlank { tr("未知", "Unknown") }, q.url) }
                 reportView(id)
-                onResult(OnlinePlayData(chosen.url, detail.liked == true, options, chosenName), null)
+                // 这次能播：撤销此前（例如权限刚被拒绝时）留下的「私密受限」标记。
+                writeIfCurrentAccount(epoch) { blockedPrivateVideoIds.remove(id) }
+                onResult(OnlinePlayData(chosen.url, loaded.liked == true, options, chosenName), null)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                onResult(null, describeIwaraError(t))
+                // 只有**权限被拒**（401/403）才按"私密需加好友"解释；网络抖动、CDN 超时
+                // 不能把有权限（好友/作者本人）的视频误报成私密。确认被拒的 id 记进会话缓存，
+                // 封面据此显示锁标。
+                val privateVideo = detail?.private == true || video.private == true
+                val denied = permissionDenied(t)
+                if (privateVideo && denied) {
+                    writeIfCurrentAccount(epoch) { blockedPrivateVideoIds[id] = true }
+                }
+                onResult(
+                    null,
+                    if (privateVideo && denied) {
+                        tr(
+                            "该视频为私密，需与作者成为好友后才能播放",
+                            "This video is private; become friends with the author to watch it"
+                        )
+                    } else {
+                        describeIwaraError(t)
+                    }
+                )
             }
         }
+    }
+
+/** 失败是否属于"没有权限"（401/403），而不是网络/解析问题。 */
+private fun permissionDenied(t: Throwable): Boolean =
+    generateSequence<Throwable>(t) { it.cause }.take(8).any { e ->
+        (e is IwaraSession.IwaraApiException && e.isAuthError) ||
+            (e is retrofit2.HttpException && e.code() in 401..403)
     }
 
 internal fun IwaraClientViewModel.reportView(id: String) {

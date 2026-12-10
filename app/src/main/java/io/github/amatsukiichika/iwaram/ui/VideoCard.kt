@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,9 +14,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,10 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -40,8 +52,13 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import io.github.amatsukiichika.iwaram.data.VideoEntity
 import io.github.amatsukiichika.iwaram.i18n.tr
+import io.github.amatsukiichika.iwaram.ui.components.BILIBILI_BRAND_PINK
+import io.github.amatsukiichika.iwaram.ui.components.COVER_BADGE_DARK_TEXT
 import io.github.amatsukiichika.iwaram.ui.components.CardDateLabel
+import io.github.amatsukiichika.iwaram.ui.components.PRIVATE_BADGE_AMBER
 import io.github.amatsukiichika.iwaram.ui.components.R18Pill
+import io.github.amatsukiichika.iwaram.ui.components.VIMEO_BRAND_BLUE
+import io.github.amatsukiichika.iwaram.ui.components.YOUTUBE_BRAND_RED
 import io.github.amatsukiichika.iwaram.ui.theme.LocalTagContainer
 
 /*
@@ -102,11 +119,49 @@ data class VideoCardModel(
      */
     val showLocalBadge: Boolean = false,
     /**
+     * 已确认**无权播放**的私密视频（会话内被 401/403 拒绝，或列表数据判定无封面/无播放源）。
+     * 好友可播放的私密视频不会置位 —— 封面只在确实进不去时显示「私密」锁标。
+     */
+    val isPrivateBlocked: Boolean = false,
+    /**
+     * 外嵌地址（非空 = 外嵌视频）。决定封面上的平台角标与无封面时的平台占位；
+     * 能播的普通视频即使带 embedUrl 也不应传进来（见 `isEmbeddedVideo`）。
+     */
+    val embedUrl: String? = null,
+    /**
      * 发布日期（毫秒）。非空时在封面**左下角**画一枚日期胶囊
      * （<1h 刚刚 / <24h n 小时前 / <30d n 天前 / 其余 yyyy-MM-dd，见 [cardDateText]）。
      */
     val createdAtMs: Long? = null
 )
+
+/** 在线视频封面左上角的可用性角标（本地已下载的条目不显示，见 [videoCoverBadges]）。 */
+internal sealed interface VideoCoverBadge {
+    /** 确认无权限播放的私密视频：锁 + 琥珀底，比普通角标更醒目。 */
+    data object PrivateBlocked : VideoCoverBadge
+
+    /** 外嵌视频：平台图标 + 平台名。 */
+    data class Embedded(val platform: EmbedPlatformInfo) : VideoCoverBadge
+}
+
+/**
+ * 决定一条视频封面要画哪些可用性角标（纯函数，单测见 VideoCardModelTest）。
+ *
+ * 「本地已下载的视频」例外：它播的是本地文件，私密/外嵌都不影响播放，不提示。
+ * 私密与外嵌可以同时成立（理论上外嵌内容也能设为私密），两枚角标并列显示。
+ * 私密只在 [privateBlocked]（确认无权限）时出现；能播放的私密视频不提示。
+ */
+internal fun videoCoverBadges(
+    privateBlocked: Boolean,
+    embedUrl: String?,
+    downloaded: Boolean
+): List<VideoCoverBadge> {
+    if (downloaded) return emptyList()
+    return buildList {
+        if (privateBlocked) add(VideoCoverBadge.PrivateBlocked)
+        embedPlatformInfo(embedUrl)?.let { add(VideoCoverBadge.Embedded(it)) }
+    }
+}
 
 /**
  * 拖动滚动条期间的卡片降级开关。
@@ -139,6 +194,10 @@ fun VideoCardContent(
     modifier: Modifier = Modifier
 ) {
     val scrubbing = LocalScrubbingCards.current
+    // 封面左上角的可用性角标：本地已下载的条目不提示（播的是本地文件）。
+    val coverBadges = videoCoverBadges(model.isPrivateBlocked, model.embedUrl, model.showLocalBadge)
+    // 外嵌平台：决定角标图标，以及没有封面时整块画什么（YouTube 可从 id 取封面，其它平台画平台占位）。
+    val platform = remember(model.embedUrl) { embedPlatformInfo(model.embedUrl) }
     Card(modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Column {
             Box(
@@ -147,6 +206,11 @@ fun VideoCardContent(
                     .aspectRatio(16f / 9f)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
+                // 外嵌视频常拿不到 iwara 封面：先铺一块平台色占位（图标 + 平台名），
+                //   YouTube 推导出的真封面加载成功后会整块盖住它；加载失败则占位可见，不再是灰板。
+                if (!scrubbing && platform != null) {
+                    EmbeddedCoverPlaceholder(platform, Modifier.matchParentSize())
+                }
                 // 拖动滚动条期间只留底色：不建 AsyncImage（省掉封面请求/解码）、不画角标。
                 if (!scrubbing && model.thumbnail != null) {
                     AsyncImage(
@@ -162,13 +226,19 @@ fun VideoCardContent(
                         contentScale = ContentScale.Crop
                     )
                 }
-                // 左上角：「本地」药丸（只有在线卡且本地库已有该 iwaraId 时为 true）。
-                if (!scrubbing && model.showLocalBadge) {
-                    LocalPill(
-                        Modifier
+                // 左上角：「本地」药丸 + 「私密 / 外嵌」角标（本地已下载的条目只有「本地」）。
+                //   同一行排列：最多两枚（已下载时没有私密/外嵌），小卡片下也放得下。
+                if (!scrubbing && (model.showLocalBadge || coverBadges.isNotEmpty())) {
+                    Row(
+                        modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(VideoCardSpec.overlayPadding)
-                    )
+                            .padding(VideoCardSpec.overlayPadding),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (model.showLocalBadge) LocalPill()
+                        coverBadges.forEach { badge -> VideoCoverBadgePill(badge) }
+                    }
                 }
                 // 右上角：R18 药丸。只认显式 ecchi —— 未匹配到 iwara（rating 为空）的本地视频
                 // 不打角标（未知 ≠ 确认 R18），但它们仍按 R18 参与「分级」筛选。
@@ -448,5 +518,117 @@ fun LocalPill(modifier: Modifier = Modifier) {
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
         )
+    }
+}
+
+/** 封面角标的视觉规格（品牌色是内容语义，与 R18 红同属固定角标配色）。 */
+private data class CoverBadgeVisual(
+    val text: String,
+    val icon: ImageVector,
+    val container: Color,
+    val content: Color
+)
+
+/** 外嵌平台的图标与品牌色。 */
+@Composable
+private fun platformVisual(info: EmbedPlatformInfo): CoverBadgeVisual = when (info.platform) {
+    EmbedPlatform.YOUTUBE -> CoverBadgeVisual(
+        text = info.label,
+        icon = Icons.Filled.PlayArrow,
+        container = YOUTUBE_BRAND_RED,
+        content = Color.White
+    )
+    EmbedPlatform.BILIBILI -> CoverBadgeVisual(
+        text = info.label,
+        icon = Icons.Filled.LiveTv,
+        container = BILIBILI_BRAND_PINK,
+        content = COVER_BADGE_DARK_TEXT
+    )
+    EmbedPlatform.VIMEO -> CoverBadgeVisual(
+        text = info.label,
+        icon = Icons.Filled.PlayCircle,
+        container = VIMEO_BRAND_BLUE,
+        content = COVER_BADGE_DARK_TEXT
+    )
+    EmbedPlatform.OTHER -> CoverBadgeVisual(
+        text = info.label,
+        icon = Icons.AutoMirrored.Filled.OpenInNew,
+        container = MaterialTheme.colorScheme.inverseSurface,
+        content = MaterialTheme.colorScheme.inverseOnSurface
+    )
+}
+
+/**
+ * 封面左上角的可用性角标（比「本地」/R18 药丸更醒目）：
+ * 私密受限 = 琥珀底 + 锁；外嵌 = 平台品牌底 + 平台图标 + 平台名。
+ * 图标与半粗体文字一起出现，扫一眼就能分清"进不去"和"会跳到外部应用"。
+ */
+@Composable
+internal fun VideoCoverBadgePill(badge: VideoCoverBadge, modifier: Modifier = Modifier) {
+    val visual = when (badge) {
+        VideoCoverBadge.PrivateBlocked -> CoverBadgeVisual(
+            text = tr("私密", "Private"),
+            icon = Icons.Filled.Lock,
+            container = PRIVATE_BADGE_AMBER,
+            content = COVER_BADGE_DARK_TEXT
+        )
+        is VideoCoverBadge.Embedded -> platformVisual(badge.platform)
+    }
+    Surface(
+        color = visual.container,
+        contentColor = visual.content,
+        shape = RoundedCornerShape(50),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = visual.icon,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = visual.text,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * 外嵌视频的无封面占位：平台色薄底 + 平台图标 + 平台名。
+ * 画在 AsyncImage 之下；真封面加载成功后整块盖住它，加载失败时也不会只剩一块灰板。
+ */
+@Composable
+private fun EmbeddedCoverPlaceholder(info: EmbedPlatformInfo, modifier: Modifier = Modifier) {
+    val visual = platformVisual(info)
+    Box(
+        modifier = modifier.background(visual.container.copy(alpha = 0.16f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = visual.icon,
+                contentDescription = null,
+                tint = visual.container,
+                modifier = Modifier.size(34.dp)
+            )
+            Text(
+                text = info.label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
     }
 }
