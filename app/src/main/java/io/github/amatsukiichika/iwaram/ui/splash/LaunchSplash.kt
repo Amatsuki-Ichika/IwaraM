@@ -152,7 +152,7 @@ private fun DrawScope.drawLaunchSplash(timeMs: Float, markPath: Path, barPath: P
     val top = (size.height - markHeight) / 2f
 
     when (SplashTimeline.phaseAt(timeMs)) {
-        Phase.HOLD, Phase.BEAT -> {
+        Phase.BEAT -> {
             drawRect(Color.Black)
             drawMergedMark(timeMs, left, top, scale, markWidth, markPath, barPath, ghosts = false)
         }

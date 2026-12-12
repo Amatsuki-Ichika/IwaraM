@@ -451,12 +451,15 @@ class MainActivity : ComponentActivity() {
 
         // 冷启动交接：Android 12+ 的 OEM 启动动画先淡出系统启动图标、再淡入应用窗口，
         // 两段不重叠时标志会在缝隙里暗到约两成再爬回全白（真机录屏实测）。
-        // 这里接管系统启动图的退出：让它保持静态——与 Compose 遮罩首帧完全一致——盖住窗口
-        // 淡入的开头（SYSTEM_SPLASH_HOLD_MS），随后立即移除，合入动画从那一刻开始，
-        // 系统转场最后一帧的约 1% 缩放跳变落在合入运动里（参照 X 启动时的连续运动）。
+        // 只有真正的冷启动（没有已保存的界面状态）才接管系统启动图：让它保持静态——与
+        // Compose 遮罩首帧完全一致——盖住窗口淡入的开头（SYSTEM_SPLASH_HOLD_MS），随后
+        // 立即移除，合入动画从那一刻开始，系统转场最后一帧的约 1% 缩放跳变落在合入运动里。
+        // 恢复 / 重建时遮罩不重播，也不要扣住系统启动图（交给系统自己的退出动画）。
         // 系统不回调退出监听时由 IwaraLaunchSplash 的超时兜底。
-        val splashReleased = mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val splashReleased = mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S || savedInstanceState != null
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && savedInstanceState == null) {
             // 显式标成可空：系统在本方法执行前就让启动图退出的情况下可能拿不到对象。
             val splash: SplashScreen? = splashScreen
             if (splash != null) {
@@ -541,8 +544,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 冷启动遮罩：本进程首次组合时播放；rememberSaveable 让它在 Activity 重建后不重播，
-            // 进程被杀后重新冷启动再播。遮罩盖在主页之上，播放期间吞掉触摸。
+            // 冷启动遮罩：只有真正的冷启动（没有已保存的界面状态）才播放；rememberSaveable 让
+            // Activity 重建、进程被系统回收后的恢复不重播，从最近任务划掉后再启动会重新播放。
+            // 遮罩盖在主页之上，播放期间吞掉触摸。
             var showSplash by rememberSaveable { mutableStateOf(true) }
 
             IwaraTheme(

@@ -12,13 +12,12 @@ import kotlin.math.pow
 object SplashTimeline {
 
     // 阶段：合入并居中 → 落位停顿 → 空心三角放大
-    // 交接后立刻开始合入（没有静止停留）：系统启动动画收尾那一帧的缩放跳变落在合入的运动里，
-    // 与 X 启动时标志连续运动、把系统收尾藏进动作里的做法一致。
-    const val HOLD_MS = 0
+    // 系统启动图退出后立刻开始合入（没有静止停留）：系统转场最后一帧的约 1% 缩放跳变
+    // 落在合入运动里，与 X 启动时标志连续运动、把系统收尾藏进动作里的做法一致。
+    const val MERGE_START_MS = 0
     const val MERGE_MS = 400
     const val BEAT_MS = 60
     const val ZOOM_MS = 250
-    const val MERGE_START_MS = HOLD_MS
     const val MERGE_END_MS = MERGE_START_MS + MERGE_MS
     const val ZOOM_START_MS = MERGE_END_MS + BEAT_MS
     const val TOTAL_MS = ZOOM_START_MS + ZOOM_MS
@@ -55,8 +54,11 @@ object SplashTimeline {
      */
     const val SYSTEM_SPLASH_HOLD_MS = 100L
 
-    /** 等待系统启动图退出监听的上限：个别 ROM 不回调，超时后照常开始动画，避免停在静止标志上。 */
-    const val SYSTEM_SPLASH_WAIT_MS = 1500L
+    /**
+     * 等待系统启动图退出监听的上限：个别 ROM 不回调，超时后照常开始动画。
+     * 正常交接在首帧后 100ms 内完成；取 600ms 让卡住的静止标志不至于长时间堵住触摸。
+     */
+    const val SYSTEM_SPLASH_WAIT_MS = 600L
 
     // —— 以下都是相对标志盒子宽度的比例，与视觉稿的 78px 标志同构 ——
     /**
@@ -88,10 +90,9 @@ object SplashTimeline {
     val GHOST_WEIGHTS_A: FloatArray = FloatArray(GHOST_COUNT) { 0.22f * 0.82f.pow(it.toFloat()) }
     val GHOST_WEIGHTS_B: FloatArray = FloatArray(GHOST_COUNT) { 0.14f * 0.82f.pow(it.toFloat()) }
 
-    enum class Phase { HOLD, MERGE, BEAT, ZOOM, DONE }
+    enum class Phase { MERGE, BEAT, ZOOM, DONE }
 
     fun phaseAt(ms: Float): Phase = when {
-        ms < MERGE_START_MS -> Phase.HOLD
         ms < MERGE_END_MS -> Phase.MERGE
         ms < ZOOM_START_MS -> Phase.BEAT
         ms < TOTAL_MS -> Phase.ZOOM
