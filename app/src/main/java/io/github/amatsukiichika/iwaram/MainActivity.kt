@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import android.window.SplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -115,6 +116,8 @@ import io.github.amatsukiichika.iwaram.i18n.LanguageMode
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.i18n.trCount
 import io.github.amatsukiichika.iwaram.ui.sourceDisplayName
+import io.github.amatsukiichika.iwaram.ui.splash.IwaraLaunchSplash
+import io.github.amatsukiichika.iwaram.ui.splash.SplashTimeline
 import io.github.amatsukiichika.iwaram.ui.COVER_DIM_ALPHA
 import io.github.amatsukiichika.iwaram.ui.COVER_MOTION_MS
 import io.github.amatsukiichika.iwaram.ui.COVER_SHIFT_DP
@@ -446,6 +449,31 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // 冷启动交接：Android 12+ 的 OEM 启动动画先淡出系统启动图标、再淡入应用窗口，
+        // 两段不重叠时标志会在缝隙里暗到约两成再爬回全白（真机录屏实测）。
+        // 只有真正的冷启动（没有已保存的界面状态）才接管系统启动图：让它保持静态——与
+        // Compose 遮罩首帧完全一致——盖住窗口淡入的开头（SYSTEM_SPLASH_HOLD_MS），随后
+        // 立即移除，合入动画从那一刻开始，系统转场最后一帧的约 1% 缩放跳变落在合入运动里。
+        // 恢复 / 重建时遮罩不重播，也不要扣住系统启动图（交给系统自己的退出动画）。
+        // 系统不回调退出监听时由 IwaraLaunchSplash 的超时兜底。
+        val splashReleased = mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S || savedInstanceState != null
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && savedInstanceState == null) {
+            // 显式标成可空：系统在本方法执行前就让启动图退出的情况下可能拿不到对象。
+            val splash: SplashScreen? = splashScreen
+            if (splash != null) {
+                splash.setOnExitAnimationListener { view ->
+                    view.postDelayed({
+                        runCatching { view.remove() }
+                        splashReleased.value = true
+                    }, SplashTimeline.SYSTEM_SPLASH_HOLD_MS)
+                }
+            } else {
+                splashReleased.value = true
+            }
+        }
+
         setContent {
             val app = application as IwaraApp
             val vm: VideoViewModel = viewModel(
@@ -516,6 +544,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // 冷启动遮罩：只有真正的冷启动（没有已保存的界面状态）才播放；rememberSaveable 让
+            // Activity 重建、进程被系统回收后的恢复不重播，从最近任务划掉后再启动会重新播放。
+            // 遮罩盖在主页之上，播放期间吞掉触摸。
+            var showSplash by rememberSaveable { mutableStateOf(true) }
+
             IwaraTheme(
                 darkTheme = darkTheme,
                 themeColor = themeColor
@@ -561,7 +594,15 @@ class MainActivity : ComponentActivity() {
                     LocalGlassSettings provides GlassSettings(glassOpacity, GlassMode.of(glassMode)),
                     LocalMainContentScrollActivity provides mainScrollActivity
                 ) {
-                    MainContent(vm, cvm, app, updateVm)
+                    Box(Modifier.fillMaxSize()) {
+                        MainContent(vm, cvm, app, updateVm)
+                        if (showSplash) {
+                            IwaraLaunchSplash(
+                                splashReleased = splashReleased,
+                                onFinished = { showSplash = false }
+                            )
+                        }
+                    }
                 }
             }
         }

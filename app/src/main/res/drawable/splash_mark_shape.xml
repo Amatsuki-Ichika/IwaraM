@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 白色 |M▶ 标志本体（透明底）。使用它的 splash_mark.xml 会把内容固定成 75.9dp 宽并居中，
+     所以这里按 650×420 的方形画布比例补边，几何与 app_icon.xml / LaunchSplash 的 MARK_PATH_DATA 同形。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="75.9dp"
+    android:height="49.04dp"
+    android:viewportWidth="650"
+    android:viewportHeight="420">
+
+    <group
+        android:translateX="3.5"
+        android:translateY="1.1">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M6 1 L25 1 C28.31 1 31 3.69 31 7 L31 407 C31 410.31 28.31 413 25 413 L6 413 C2.69 413 0 410.31 0 407 L0 7 C0 3.69 2.69 1 6 1 Z M624 236 C644.46 218.61 649.46 188.61 634 176 L434 13 C417.61 -0.36 391.11 0.14 381 14 L268 169 L148 9 C145 5 138.5 1 135 1 L113 1 C111 1 109 3 109 5 L109 409 C109 411 111 413 113 413 L136 413 C138 413 140 410.5 140 408 L141 191 L246 316 C257.4 329.55 278.4 331.55 288 320 L378 212 L379 392 C379.15 418 401.65 425 424 406 L624 236 Z M408 31 C407.75 29.2 409.75 29.2 412 31 L610 190 C616.4 195.15 618.9 203.65 615 207 L410 381 C408.75 382.05 407.25 381.55 407 380 L408 31 Z" />
+    </group>
+</vector>

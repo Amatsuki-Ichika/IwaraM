@@ -13,7 +13,7 @@
          加密不可用时只写显式的 `plain:` 降级值并在设置页提示（见 ADR 0026），绝不静默存裸明文。
          而 SAF 目录授权本来也无法跨设备还原，备份只会扩大凭据的暴露面。 -->
     <!-- 启动图标使用普通方形 drawable 而非自适应图标：原图的最大半径超出自适应图标的遮罩范围，
-         用自适应图标必然被裁掉边缘（原图 1050×1034，解码约 4.3 MB，这是保留旧外观的代价）。 -->
+         用自适应图标必然被裁掉边缘。图标已改为同一 1050×1034 方形画布的矢量图。 -->
     <application
         android:name=".IwaraApp"
         android:allowBackup="false"
@@ -28,7 +28,7 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|fontScale|density"
             android:windowSoftInputMode="adjustNothing"
-            android:theme="@style/Theme.IwaraManager">
+            android:theme="@style/Theme.IwaraManager.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

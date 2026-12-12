@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ 的系统启动窗口默认会在黑底上再画应用图标（部分 OEM 还会垫一块白色图标底板），
+         冷启动会先闪一下原生图标再进入 Compose 遮罩。这里把启动图标换成同一个白色标志、底板压黑、
+         图标动画时长设为 0：系统阶段从一开始就是黑底上的标志，和下面的 Compose 动画直接衔接。 -->
+    <style name="Theme.IwaraManager.Splash" parent="@style/Theme.IwaraManager">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_mark</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/black</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>

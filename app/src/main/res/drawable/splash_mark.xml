@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ 系统启动窗口的图标：直接显示白色 |M▶ 标志（透明底），冷启动第一帧就是标志，
+     不再先黑屏等 Compose 首帧。
+     部分 OEM（如 ColorOS）的启动动画会把图标拉伸铺满自己的竖长图标区；这里用 layer-list 把
+     标志固定成 75dp 宽并居中（与 Compose 遮罩的标志同宽），无论系统给的图标区是什么比例，
+     标志都不会被拉扁或放大。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="75.9dp"
+        android:height="49.04dp"
+        android:gravity="center"
+        android:drawable="@drawable/splash_mark_shape" />
+</layer-list>

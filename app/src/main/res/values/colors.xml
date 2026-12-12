@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 冷启动窗口底色：必须与 Theme.kt 中 lightColorScheme.background 保持一致，
-         否则 Compose 首帧前会露出错误的底色（深色系统上最明显的是白闪）。 -->
+    <!-- 应用主题窗口底色：必须与 Theme.kt 中 lightColorScheme.background 保持一致。
+         MainActivity 的冷启动由 Theme.IwaraManager.Splash 覆盖为黑色，见 themes.xml。 -->
     <color name="window_background">#FFF7F8FA</color>
 </resources>
