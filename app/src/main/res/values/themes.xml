@@ -1,12 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.IwaraManager" parent="android:Theme.Material.Light.NoActionBar">
-        <!-- 冷启动窗口底色：Compose 首帧之前由系统绘制，取与 Theme.kt 的 background 相同的颜色，
-             避免深色系统下的白闪（values-night 覆盖为深色值）。 -->
+        <!-- 应用主题窗口底色：Compose 首帧之前由系统绘制，取与 Theme.kt 的 background 相同的颜色，
+             避免深色系统下的白闪（values-night 覆盖为深色值）。Activity 的冷启动窗口由
+             下面的 Theme.IwaraManager.Splash 覆盖为黑色。 -->
         <item name="android:windowBackground">@color/window_background</item>
         <!-- 把 dialogTheme 换成下面的非浮窗全屏主题：Compose 的 Dialog 在 API 31+ 会解析到平台浮窗主题，
              使自绘的底部抽屉被排在系统栏内侧而悬空。背景压暗仍在 Compose 侧完成。 -->
         <item name="android:dialogTheme">@style/IwaraDialogWindowTheme</item>
+    </style>
+
+    <!-- 冷启动窗口主题：系统启动窗口也铺黑底，与 Compose 冷启动遮罩的首帧无缝衔接，
+         避免先从主题底色闪一下；系统窗口阶段的状态栏图标按浅色处理，运行时的外观仍由
+         MainActivity 的深色/浅色主题逻辑接管。Android 12+ 还会画系统启动图标，values-v31
+         里把它换成同一个白色标志、底板压黑，冷启动第一帧就是标志。 -->
+    <style name="Theme.IwaraManager.Splash" parent="@style/Theme.IwaraManager">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 
     <!-- 抽屉/对话框窗口主题：非浮窗 + 全透明系统栏 + 无背景压暗（视觉全部由 Compose 自绘）。 -->
