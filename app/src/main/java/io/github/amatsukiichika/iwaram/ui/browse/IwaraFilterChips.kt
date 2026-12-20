@@ -22,8 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -39,13 +37,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import io.github.amatsukiichika.iwaram.i18n.tr
+import io.github.amatsukiichika.iwaram.ui.components.AnchorMenu
+import io.github.amatsukiichika.iwaram.ui.components.AnchorMenuItem
 import io.github.amatsukiichika.iwaram.ui.components.PillSegment
 import io.github.amatsukiichika.iwaram.ui.components.PillSelector
+import kotlin.math.roundToInt
 
 /**
  * 分段切换器（主页滑块同款机制，药丸形滑块）：options 顺序 = 从左到右，
@@ -238,26 +243,71 @@ fun SelectedTagChips(
 fun SelectorChip(
     current: String,
     options: List<SortOption>,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    /**
+     * 选中后的落定提交（可选）：选中项先经 [onSelect] 立即回显标签，重活（例如本地库
+     * 全量重排）等菜单收回、按钮交接完成再执行，避免掉帧落进收回动画。
+     */
+    onSelectCommitted: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var anchor by remember { mutableStateOf(IntRect.Zero) }
+    var triggerVisible by remember { mutableStateOf(true) }
+    var selectCommitPending by remember { mutableStateOf(false) }
     val label = (options.firstOrNull { it.value == current }?.displayLabel ?: current)
-    Box {
-        // 与管理器页排序按钮同款：FilterChip + 下拉勾选。
+    val chipColors = accentChipColors()
+    Box(
+        Modifier
+            .onGloballyPositioned { coords ->
+                val position = coords.positionInWindow()
+                val x = position.x.roundToInt()
+                val y = position.y.roundToInt()
+                anchor = IntRect(x, y, x + coords.size.width, y + coords.size.height)
+            }
+            .alpha(if (triggerVisible) 1f else 0f)
+    ) {
         FilterChip(
             selected = true,
             onClick = { expanded = true },
             label = { Text(label, maxLines = 1) },
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-            colors = accentChipColors(),
+            colors = chipColors,
             shape = RoundedCornerShape(50)
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        AnchorMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            anchor = anchor,
+            // FilterChip 的布局是 48dp 触摸区，可见胶囊只有 32dp：上下各收 8dp。
+            visualInsetY = 8.dp,
+            onTriggerVisibleChange = { visible ->
+                triggerVisible = visible
+                if (visible && selectCommitPending) {
+                    selectCommitPending = false
+                    onSelectCommitted?.invoke()
+                }
+            },
+            triggerContent = {
+                FilterChip(
+                    selected = true,
+                    onClick = {},
+                    label = { Text(label, maxLines = 1) },
+                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+                    colors = chipColors,
+                    shape = RoundedCornerShape(50)
+                )
+            }
+        ) {
             options.forEach { opt ->
-                DropdownMenuItem(
-                    text = { Text(opt.displayLabel + if (opt.value == current) " ✓" else "") },
+                AnchorMenuItem(
+                    text = opt.displayLabel,
+                    selected = opt.value == current,
                     onClick = {
                         expanded = false
+                        if (opt.value != current && onSelectCommitted != null) {
+                            // 只挂起、不在重复点同项时清掉既有挂起：挂起只由交接回调清除。
+                            selectCommitPending = true
+                        }
                         onSelect(opt.value)
                     }
                 )

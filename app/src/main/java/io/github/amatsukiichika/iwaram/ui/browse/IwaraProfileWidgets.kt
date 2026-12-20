@@ -150,10 +150,10 @@ internal fun ProfileStickyBar(
         ) {
             // 来源筛选：排序 chip（趋势等）左边，同款样式；仅「视频」栏有意义。
             if (segment == ProfileSegment.VIDEOS) {
-                SelectorChip(sourceFilter, SOURCE_FILTERS) { onSourceFilter(it) }
+                SelectorChip(sourceFilter, SOURCE_FILTERS, onSelect = { onSourceFilter(it) })
                 Spacer(Modifier.size(8.dp))
             }
-            SelectorChip(sort, VIDEO_SORTS) { onSort(it) }
+            SelectorChip(sort, VIDEO_SORTS, onSelect = { onSort(it) })
         }
     }
 }

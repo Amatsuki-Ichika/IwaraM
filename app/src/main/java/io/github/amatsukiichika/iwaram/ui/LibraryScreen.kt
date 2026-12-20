@@ -38,8 +38,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -57,6 +55,8 @@ import io.github.amatsukiichika.iwaram.ui.browse.CompactSearchSlot
 import io.github.amatsukiichika.iwaram.ui.browse.SearchResultChip
 import io.github.amatsukiichika.iwaram.ui.browse.RATING_OPTIONS
 import io.github.amatsukiichika.iwaram.ui.browse.SEARCH_ROW_HEIGHT
+import io.github.amatsukiichika.iwaram.ui.components.AnchorMenu
+import io.github.amatsukiichika.iwaram.ui.components.AnchorMenuItem
 import io.github.amatsukiichika.iwaram.ui.components.ScrollToTopButton
 import io.github.amatsukiichika.iwaram.ui.components.SearchFocusEvent
 import io.github.amatsukiichika.iwaram.ui.components.SearchPhase
@@ -83,6 +83,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
@@ -93,6 +97,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.amatsukiichika.iwaram.data.VideoEntity
 import io.github.amatsukiichika.iwaram.data.linkIwaraId
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
@@ -433,9 +438,11 @@ fun LibraryTopBar(
             query = state.query,
             sortMode = state.sortMode,
             onQueryChange = vm::setQuery,
-            onSortChange = vm::setSortMode,
+            onSortChange = vm::previewSortMode,
+            onSortCommit = vm::commitSortMode,
             ratingFilter = state.ratingFilter,
-            onRatingChange = vm::setRatingFilter,
+            onRatingChange = vm::previewRatingFilter,
+            onRatingCommit = vm::commitRatingFilter,
             // 「默认 R18」开启时隐藏分级筛选项（强制只看 R18）。
             showRatingChip = !state.defaultR18,
             allTags = state.tags.map { it.id },
@@ -539,9 +546,12 @@ private fun SearchSortRow(
     sortMode: SortMode,
     onQueryChange: (String) -> Unit,
     onSortChange: (SortMode) -> Unit,
+    /** 菜单收回动画结束（触发按钮交接完成）后再提交列表重排；动词见 VideoViewModel。 */
+    onSortCommit: () -> Unit = {},
     /** 本地库分级筛选当前值（all / general / ecchi）。 */
     ratingFilter: String = "all",
     onRatingChange: (String) -> Unit = {},
+    onRatingCommit: () -> Unit = {},
     /** 「默认 R18」开启时隐藏分级筛选项。 */
     showRatingChip: Boolean = true,
     /** 本地 tag 名全集（联想候选源）。 */
@@ -556,6 +566,11 @@ private fun SearchSortRow(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var sortAnchor by remember { mutableStateOf(IntRect.Zero) }
+    var triggerVisible by remember { mutableStateOf(true) }
+    // 选中排序后先只回显标签；等菜单收回换回真实按钮那一帧再提交列表重排，
+    // 避免整页重排掉帧落进收回动画，把每次收回的总时长压得忽长忽短。
+    var sortCommitPending by remember { mutableStateOf(false) }
     // 管理器是实时过滤：没有"提交"这一步，失焦只把键盘收掉、框与词都留着。
     val searchOpen = searchPhase != SearchPhase.COLLAPSED
     // 候选 = 本地 tag 名对输入做不区分大小写 contains（列表在内存里，无需防抖；
@@ -598,21 +613,60 @@ private fun SearchSortRow(
                 modifier = Modifier.weight(1f)
             )
             if (!searchOpen) {
-                Box {
+                val chipColors = accentChipColors()
+                Box(
+                    Modifier
+                        .onGloballyPositioned { coords ->
+                            val position = coords.positionInWindow()
+                            val x = position.x.roundToInt()
+                            val y = position.y.roundToInt()
+                            sortAnchor = IntRect(x, y, x + coords.size.width, y + coords.size.height)
+                        }
+                        .alpha(if (triggerVisible) 1f else 0f)
+                ) {
                     FilterChip(
                         selected = true,
                         onClick = { expanded = true },
-                        label = { Text(sortMode.label) },
+                        label = { Text(sortMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
                         shape = RoundedCornerShape(50),
-                        colors = accentChipColors()
+                        colors = chipColors
                     )
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    AnchorMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false },
+                        anchor = sortAnchor,
+                        // FilterChip 的布局是 48dp 触摸区，可见胶囊只有 32dp：上下各收 8dp。
+                        visualInsetY = 8.dp,
+                        onTriggerVisibleChange = { visible ->
+                            triggerVisible = visible
+                            if (visible && sortCommitPending) {
+                                sortCommitPending = false
+                                onSortCommit()
+                            }
+                        },
+                        triggerContent = {
+                            FilterChip(
+                                selected = true,
+                                onClick = {},
+                                label = { Text(sortMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+                                shape = RoundedCornerShape(50),
+                                colors = chipColors
+                            )
+                        }
+                    ) {
                         SortMode.entries.forEach { m ->
-                            DropdownMenuItem(
-                                text = { Text(m.label) },
+                            AnchorMenuItem(
+                                text = m.label,
+                                selected = m == sortMode,
                                 onClick = {
-                                    onSortChange(m)
+                                    // 只在本项真变了时预览并挂提交；重复点同项不能
+                                    // 清掉上一次尚未提交的挂起标记。
+                                    if (m != sortMode) {
+                                        onSortChange(m)
+                                        sortCommitPending = true
+                                    }
                                     expanded = false
                                 }
                             )
@@ -621,7 +675,7 @@ private fun SearchSortRow(
                 }
                 // 分级筛选（与在线页同款 chip；「默认 R18」开启时整项隐藏）。
                 if (showRatingChip) {
-                    SelectorChip(ratingFilter, RATING_OPTIONS, onRatingChange)
+                    SelectorChip(ratingFilter, RATING_OPTIONS, onRatingChange, onRatingCommit)
                 }
             }
         }

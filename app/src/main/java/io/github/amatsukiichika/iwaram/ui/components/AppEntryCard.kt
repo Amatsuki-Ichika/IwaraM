@@ -67,7 +67,12 @@ fun AppEntryCard(
                 }
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, style = MaterialTheme.typography.bodyLarge)
+                        // 标题让出 ⓘ 的宽度：长标题换行，不会把图标挤出卡外；短标题仍紧挨图标。
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                         if (info != null) {
                             Spacer(Modifier.size(4.dp))
                             IconButton(

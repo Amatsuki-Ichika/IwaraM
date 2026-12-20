@@ -3,10 +3,9 @@ package io.github.amatsukiichika.iwaram.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,10 +18,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -30,22 +30,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.amatsukiichika.iwaram.LocalAppRepository
 import io.github.amatsukiichika.iwaram.data.PLAYER_SIDE_INSET_MAX_DP
 import io.github.amatsukiichika.iwaram.i18n.LanguageMode
 import io.github.amatsukiichika.iwaram.i18n.tr
-import io.github.amatsukiichika.iwaram.ui.browse.accentChipColors
+import io.github.amatsukiichika.iwaram.ui.components.AnchorMenu
+import io.github.amatsukiichika.iwaram.ui.components.AnchorMenuItem
 import io.github.amatsukiichika.iwaram.ui.components.AppEntryCard
 import io.github.amatsukiichika.iwaram.ui.components.AppSlider
 import io.github.amatsukiichika.iwaram.ui.components.GlassMode
@@ -83,7 +90,7 @@ private enum class OrientationOption(
     val label: String get() = tr(labelZh, labelEn)
 }
 
-/** 默认分辨率选项：值为 API 档位名（Source 精确匹配；数字档缺失时回退最高可用档）。 */
+/** 在线分辨率选项：值为 API 档位名（Source 精确匹配；数字档缺失时回退最高可用档）。 */
 private val QUALITY_OPTIONS = listOf(
     "Source" to "Source",
     "1080p" to "1080",
@@ -186,14 +193,13 @@ private fun AppearanceContent(
     themeColor: String,
     showTags: Boolean
 ) {
-    // 选项 chips 已自明（浅色/深色/跟随系统），不再用副标题复述一遍。
-    AppEntryCard(title = tr("主题模式", "Theme mode")) {
-        ChoiceChips(
-            options = ThemeOption.entries.map { it.label to it.value },
-            current = themeMode,
-            onSelect = vm::setThemeMode
-        )
-    }
+    // 选项按钮已自明（浅色/深色/跟随系统），不再用副标题复述一遍。
+    SettingsChoice(
+        title = tr("主题模式", "Theme mode"),
+        options = ThemeOption.entries.map { it.label to it.value },
+        selected = themeMode,
+        onSelect = vm::setThemeMode
+    )
     AppEntryCard(
         title = tr("卡片显示标签", "Show tags on cards"),
         trailing = { Switch(checked = showTags, onCheckedChange = vm::setShowTags) }
@@ -239,18 +245,13 @@ private fun AppearanceContent(
     // 从上往下正好是"先定性、后定量"。底栏玻璃 / 所有角标胶囊 / 回顶按钮统一生效
     //（实现在 ui/components/GlassMaterial.kt，一处定义）。
     val glassMode = GlassMode.of(vm.glassModeFlow.collectAsStateWithLifecycle().value)
-    // 当前档位由下方 chips 高亮表达，副标题不再复述档位名。
-    AppEntryCard(
-        title = tr("材质", "Material")
-    ) {
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            ChoiceChips(
-                options = GlassMode.options,
-                current = glassMode.ordinal.toString(),
-                onSelect = { vm.setGlassMode(it.toIntOrNull() ?: 1) }
-            )
-        }
-    }
+    // 当前档位由下方按钮高亮表达，副标题不再复述档位名。
+    SettingsChoice(
+        title = tr("材质", "Material"),
+        options = GlassMode.entries.map { tr(it.label, it.labelEn) to it.ordinal },
+        selected = glassMode.ordinal,
+        onSelect = vm::setGlassMode
+    )
     // 滑条右侧有实时百分比显示，副标题不再解释"0% = 完全透明"；作用范围保留列举。
     BarTuningCard(
         title = tr("材质不透明度", "Material opacity"),
@@ -297,51 +298,36 @@ internal fun PlaybackContent(
     onShowModels: () -> Unit
 ) {
     SettingsSection(tr("默认", "Defaults")) {
-        AppEntryCard(
-            title = tr("全屏方向", "Fullscreen orientation")
-        ) {
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                ChoiceChips(
-                    options = OrientationOption.entries.map { it.label to it.value },
-                    current = fsOrientation,
-                    onSelect = vm::setFsOrientation
-                )
-            }
-        }
+        SettingsChoice(
+            title = tr("全屏方向", "Fullscreen orientation"),
+            options = OrientationOption.entries.map { it.label to it.value },
+            selected = fsOrientation,
+            onSelect = vm::setFsOrientation
+        )
         // 全屏（横屏）控制条左右内缩：适配圆角屏 / 挖孔屏 / 不同系统手势边距。
         val sideInsetDp by vm.playerSideInsetFlow.collectAsStateWithLifecycle()
         BarTuningCard(
             title = tr("横屏控制条边距", "Landscape control margins"),
             subtitle = tr(
-                "全屏播放时按钮与屏幕左右边缘的距离；圆角或挖孔屏可调大。",
-                "Distance between the fullscreen controls and the screen edges; increase it on curved or cut-out screens."
+                "横屏全屏时按钮与屏幕左右边缘的距离；竖屏固定 16dp。圆角或挖孔屏可调大。",
+                "Distance between the controls and the screen edges in landscape fullscreen; portrait stays at 16dp. Increase it on curved or cut-out screens."
             ),
             value = sideInsetDp / PLAYER_SIDE_INSET_MAX_DP,
             onValueChange = { vm.setPlayerSideInset(it * PLAYER_SIDE_INSET_MAX_DP) },
             display = { "${(it * PLAYER_SIDE_INSET_MAX_DP).roundToInt()} dp" }
         )
-        AppEntryCard(
-            title = tr("默认分辨率", "Default resolution")
-        ) {
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                ChoiceChips(
-                    options = QUALITY_OPTIONS,
-                    current = qualityPref,
-                    onSelect = vm::setQualityPref
-                )
-            }
-        }
-        AppEntryCard(
-            title = tr("下载分辨率", "Download resolution")
-        ) {
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                ChoiceChips(
-                    options = QUALITY_OPTIONS,
-                    current = downloadQualityPref,
-                    onSelect = vm::setDownloadQualityPref
-                )
-            }
-        }
+        SettingsChoice(
+            title = tr("在线分辨率", "Online resolution"),
+            options = QUALITY_OPTIONS,
+            selected = qualityPref,
+            onSelect = vm::setQualityPref
+        )
+        SettingsChoice(
+            title = tr("下载分辨率", "Download resolution"),
+            options = QUALITY_OPTIONS,
+            selected = downloadQualityPref,
+            onSelect = vm::setDownloadQualityPref
+        )
     }
     // 原「超分」分类整体移入（不再单独占主页一格）。
     SettingsSection(tr("超分", "Super resolution")) {
@@ -376,19 +362,14 @@ private fun SuperResContent(
     )
     // 把每个方案的适用场景收进弹窗，菜单/chip 上只放模型名。
     //   ⓘ 是弹窗唯一入口，info 保留作引导；"按模型名选择"与 chip 自明 → 删。
-    AppEntryCard(
+    SettingsChoice(
         title = tr("超分方案", "Super resolution model"),
         info = tr("查看各方案的适用场景", "See when each model works best"),
-        onInfo = { _, _ -> onShowModels() }
-    ) {
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            ChoiceChips(
-                options = SuperRes.modelsFor(debugDetails).map { SuperRes.label(it) to it },
-                current = srModel,
-                onSelect = vm::setSrModel
-            )
-        }
-    }
+        onInfo = { _, _ -> onShowModels() },
+        options = SuperRes.modelsFor(debugDetails).map { SuperRes.label(it) to it },
+        selected = srModel,
+        onSelect = vm::setSrModel
+    )
 }
 
 @Composable
@@ -518,23 +499,134 @@ internal fun AboutContent(onShowOnboarding: () -> Unit = {}) {
 
 /* ---------- 行组件 ---------- */
 
+/**
+ * 设置页选项控件的唯一分流：≤4 个选项用等距分段按钮，>4 个用下拉浮层。
+ * 阈值规则是纯函数（[useSegmentedOptions]），单测见 SettingsOptionControlsTest。
+ */
 @Composable
-private fun ChoiceChips(
-    options: List<Pair<String, String>>,
-    current: String,
-    onSelect: (String) -> Unit
+private fun <T> SettingsChoice(
+    title: String,
+    options: List<Pair<String, T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    subtitle: String? = null,
+    info: String? = null,
+    onInfo: (String, String) -> Unit = { _, _ -> }
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (label, value) ->
-            FilterChip(
-                selected = current == value,
-                onClick = { onSelect(value) },
-                label = { Text(label) },
-                colors = accentChipColors()
+    if (useSegmentedOptions(options.size)) {
+        AppEntryCard(title = title, subtitle = subtitle, info = info, onInfo = onInfo) {
+            PillSelector(
+                segments = options.map { PillSegment(it.second, it.first) },
+                selected = selected,
+                onSelect = onSelect,
+                modifier = Modifier.fillMaxWidth(),
+                evenWeight = true,
+                segmentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+            )
+        }
+    } else {
+        SettingsDropdown(
+            title = title,
+            subtitle = subtitle,
+            info = info,
+            onInfo = onInfo,
+            options = options,
+            selected = selected,
+            onSelect = onSelect
+        )
+    }
+}
+
+/** 选项数 ≤4 用等距按钮（4 个也算按钮）；5 个起收进下拉。 */
+internal fun useSegmentedOptions(count: Int): Boolean = count in 2..4
+
+/**
+ * 下拉项和开关行同构：左侧标题（可带 ⓘ）不可点，右侧当前值 + 展开箭头才是触发区。
+ * 菜单从这一小块文字/箭头的矩形长出来，不再从整行或一个圆开始。
+ */
+@Composable
+private fun <T> SettingsDropdown(
+    title: String,
+    subtitle: String?,
+    info: String?,
+    onInfo: (String, String) -> Unit,
+    options: List<Pair<String, T>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var anchor by remember { mutableStateOf(IntRect.Zero) }
+    var triggerVisible by remember { mutableStateOf(true) }
+    val noRipple = remember { MutableInteractionSource() }
+    val currentLabel = options.firstOrNull { it.second == selected }?.first ?: selected.toString()
+    val triggerBody: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 值最多 120dp，把宽度留给标题：窄屏英文长标题宁可换行，也不被挤成一词一行。
+            Text(
+                currentLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 120.dp)
+            )
+            Spacer(Modifier.size(4.dp))
+            Icon(
+                Icons.Filled.ArrowDropDown,
+                contentDescription = tr("展开选项", "Show options"),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
+    AppEntryCard(
+        title = title,
+        subtitle = subtitle,
+        info = info,
+        onInfo = onInfo,
+        trailing = {
+            Box(
+                Modifier
+                    .onGloballyPositioned { coords ->
+                        val position = coords.positionInWindow()
+                        val x = position.x.roundToInt()
+                        val y = position.y.roundToInt()
+                        anchor = IntRect(x, y, x + coords.size.width, y + coords.size.height)
+                    }
+                    .clickable(
+                        interactionSource = noRipple,
+                        indication = null
+                    ) { expanded = true }
+                    .alpha(if (triggerVisible) 1f else 0f)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                triggerBody()
+                AnchorMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    anchor = anchor,
+                    onTriggerVisibleChange = { triggerVisible = it },
+                    triggerContent = {
+                        Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                            triggerBody()
+                        }
+                    }
+                ) {
+                    options.forEach { (label, value) ->
+                        AnchorMenuItem(
+                            text = label,
+                            selected = value == selected,
+                            onClick = {
+                                expanded = false
+                                onSelect(value)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    )
 }
+
 
 /** 界面语言分段：语言名按当前界面语言显示。 */
 private fun languageSegments(): List<PillSegment<LanguageMode>> = listOf(

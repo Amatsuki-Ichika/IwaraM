@@ -5,7 +5,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.amatsukiichika.iwaram.i18n.tr
 
 /**
  * 全 app 唯一的「半透明材质」模块。
@@ -55,10 +54,6 @@ enum class GlassMode(val label: String, val labelEn: String) {
          * （安全兜底，非默认档 —— 默认档是 [LIQUID_GLASS]，见 IwaraRepository.DEFAULT_GLASS_MODE）。
          */
         fun of(index: Int): GlassMode = entries.getOrElse(index) { TRANSLUCENT }
-
-        /** 供设置页 `ChoiceChips` 用的 (文案, 值) 列表（按当前界面语言求值）。 */
-        val options: List<Pair<String, String>>
-            get() = entries.map { tr(it.label, it.labelEn) to it.ordinal.toString() }
     }
 }
 

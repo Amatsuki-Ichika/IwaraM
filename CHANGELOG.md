@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Choosing a different sort or rating option now updates the chip label immediately instead of waiting for the background list recompute, so the closing menu lands on the new pill width and the trigger copy can no longer wrap a longer label (such as 名称 A→Z) onto multiple lines inside the old capsule; trigger labels are kept single-line.
+
+- The sort/rating list re-sort and filter now lands after the closing menu animation instead of during it: the chip label still updates on the tap, while the heavy list state write no longer stalls the main thread mid-close, so every close plays for the same length regardless of the chosen option instead of losing frames to the recomposition.
+
+- The landscape control-margin slider no longer moves the portrait fullscreen controls: portrait keeps the larger of the 16 dp base and any side cutout, and only landscape reads the setting.
+
 - The player's top-bar round buttons paint their background from the first frame and reuse the last captured video frame when the controls reappear, instead of showing icon-only buttons for a moment.
 
 - In English, a denied private video now shows the "become friends with the author" explanation instead of the generic playback-URL error.
@@ -28,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Switching accounts no longer carries over the previous account's friend list or confirmed private-video denials.
 
 ### Changed
+
+- Settings choices with up to four options are now full-width equal segments, while longer lists (resolutions and super-resolution models) open from a normal settings row with the value and chevron on the right, like a switch row; theme colours stay as swatches.
+
+- The "Default resolution" playback setting is now "Online resolution".
+
+- All pop-up menus — player quality/SR, settings dropdowns, sort/source chips and download actions — now grow out of the pressed control on a spring: the panel grows from the control's rect with its fill fading in, keeps capsule corners while it expands, then settles into the card's 16 dp corners; the menu content is laid out once at its final size, scales with the panel and is the only layer given content blur, while the panel itself carries a short whole-surface motion blur for the first 190 ms; the control's own copy (container and badge included) shrinks and fades into the panel, and closing reverses that spatial sequence and swaps which element is the target: the menu panel retracts from the card into the control with the mirrored centre dip and corner change while its surface blur rises and its content fades (the absorbed source), and the control's copy enters as the target with the opening menu's spring overshoot pop and 7 dp motion blur pulse, springing back from the absorbed position slightly past the control centre and settling onto it; the closing progress runs the same forward spring (fast first, then a single small overshoot and a slow settle) stretched to the same total length as the opening instead of being compressed into the 185 ms it takes the opening spring to first reach full progress, and an interruption during the opening joins the same curve from the frame that was on screen without stalling or rushing; the closing landing rect is locked on the first closing frame (after the resized control has been measured), so picking a different value cannot retarget the panel mid-flight or change the close's pace. The morph is anchored to the control's visible rect rather than its 48 dp touch area, so chip menus no longer carry an invisible band above the capsule; menu rows ignore taps until the menu has settled. The popup keeps its shadowed window inside the screen so the copy cannot drift, and the real control stays until its copy is on screen, then swaps with the copy in a single frame — overlapping the two would brighten the translucent chip container — while the now-transparent popup window is removed two frames later, so neither handover blinks or leaves a second pill.
 
 - Deleting a locally playing video from the player now ends playback, returns to the previous page and then deletes it, instead of refusing with "exit the player first". The player's top-bar round buttons use a more transparent background.
 
