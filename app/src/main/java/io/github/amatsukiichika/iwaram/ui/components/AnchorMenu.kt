@@ -355,7 +355,9 @@ fun AnchorMenu(
             // 返回键与点外部都立即生效，不再用一个时间窗把所有 dismiss 一起吞掉。
             if (drawClock.drawn) onDismissRequest()
         },
-        properties = PopupProperties(focusable = true)
+        // 收回阶段不再可聚焦：收起动画期间点击别处/返回不再被这个即将消失的弹窗吞掉，
+        // 而是交回宿主界面（焦点窗口只在真正展开时需要）。
+        properties = PopupProperties(focusable = expanded)
     ) {
         if (contentSize == IntSize.Zero) {
             // 透明测量帧：Popup 以完整尺寸（含一圈阴影余量）落位，下一帧换成可动画的形变层。

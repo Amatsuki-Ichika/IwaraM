@@ -330,6 +330,7 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
             repo.localRating.collect { v ->
                 if (v != ratingFilter) {
                     ratingFilter = v
+                    generation++
                     _uiState.update { it.copy(ratingFilter = v) }
                     recompute()
                 }
@@ -522,7 +523,10 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
      * 卡进收回动画里掉帧、让每次收回时长看起来不一样。
      */
     fun previewSortMode(m: SortMode) {
+        if (m == sortMode) return
         sortMode = m
+        // 与 [setQuery] 同理：先作废在途重算，否则旧快照会把刚回显的标签盖回去。
+        generation++
         _uiState.update { it.copy(sortMode = m) }
     }
 
@@ -549,6 +553,8 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
     fun previewRatingFilter(value: String) {
         if (value != ratingFilter) {
             ratingFilter = value
+            // 同 [previewSortMode]：作废在途重算，别让旧筛选/排序结果盖回标签。
+            generation++
             _uiState.update { it.copy(ratingFilter = value) }
         }
         repo.setLocalRating(value)

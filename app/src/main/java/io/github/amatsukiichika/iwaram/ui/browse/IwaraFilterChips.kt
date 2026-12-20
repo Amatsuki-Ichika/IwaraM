@@ -304,7 +304,10 @@ fun SelectorChip(
                     selected = opt.value == current,
                     onClick = {
                         expanded = false
-                        selectCommitPending = opt.value != current && onSelectCommitted != null
+                        if (opt.value != current && onSelectCommitted != null) {
+                            // 只挂起、不在重复点同项时清掉既有挂起：挂起只由交接回调清除。
+                            selectCommitPending = true
+                        }
                         onSelect(opt.value)
                     }
                 )

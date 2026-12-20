@@ -661,8 +661,12 @@ private fun SearchSortRow(
                                 text = m.label,
                                 selected = m == sortMode,
                                 onClick = {
-                                    onSortChange(m)
-                                    sortCommitPending = m != sortMode
+                                    // 只在本项真变了时预览并挂提交；重复点同项不能
+                                    // 清掉上一次尚未提交的挂起标记。
+                                    if (m != sortMode) {
+                                        onSortChange(m)
+                                        sortCommitPending = true
+                                    }
                                     expanded = false
                                 }
                             )
