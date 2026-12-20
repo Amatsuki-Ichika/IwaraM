@@ -51,12 +51,42 @@ class PlayerControlInsetsTest {
     }
 
     @Test
-    fun `the side setting moves both horizontal edges`() {
+    fun `the side setting moves both horizontal edges in landscape`() {
         val wide = fullscreenControlBarInsets(0f, 0f, 0f, 0f, 0f, sideInsetDp = 40f)
         assertEquals(40f, wide.start, 1e-4f)
         assertEquals(40f, wide.end, 1e-4f)
         // 0 = 用户明确要贴边（圆角屏可调大，直屏可调小）。
         assertEquals(0f, fullscreenControlBarInsets(0f, 0f, 0f, 0f, 0f, sideInsetDp = 0f).start, 1e-4f)
+    }
+
+    @Test
+    fun `portrait ignores the side setting and keeps the fixed base`() {
+        val insets = fullscreenControlBarInsets(
+            cutoutStartDp = 0f,
+            cutoutTopDp = 0f,
+            cutoutEndDp = 0f,
+            navigationBarBottomDp = 0f,
+            systemGestureBottomDp = 0f,
+            sideInsetDp = 48f,
+            isLandscape = false
+        )
+        assertEquals(16f, insets.start, 1e-4f)
+        assertEquals(16f, insets.end, 1e-4f)
+    }
+
+    @Test
+    fun `portrait still respects a side cutout`() {
+        val insets = fullscreenControlBarInsets(
+            cutoutStartDp = 32f,
+            cutoutTopDp = 0f,
+            cutoutEndDp = 24f,
+            navigationBarBottomDp = 0f,
+            systemGestureBottomDp = 0f,
+            sideInsetDp = 0f,
+            isLandscape = false
+        )
+        assertEquals(32f, insets.start, 1e-4f)
+        assertEquals(24f, insets.end, 1e-4f)
     }
 
     @Test

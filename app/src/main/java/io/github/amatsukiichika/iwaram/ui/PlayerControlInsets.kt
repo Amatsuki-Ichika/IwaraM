@@ -23,7 +23,9 @@ internal const val PLAYER_BAR_MIN_BOTTOM_DP = 16f
  * 用户要求"按钮内缩、避让刘海和手势条、画面不缩"——这里只回答"控制条内容要内缩多少"，
  * 视频画面本身不使用这套内缩（见 PlayerScreenContent 的视频区），所以画面不缩。
  * - 左右 = max([sideInsetDp], 刘海左/右内边距)：横屏时挖孔常在侧边，按钮不能被它挡住；
- *   [sideInsetDp] 来自设置 › 通用 的滑条（适配不同屏幕边距），系统遮挡更大时仍以系统值为准；
+ *   [sideInsetDp] 来自设置 › 播放 的滑条（只用于横屏全屏，适配不同屏幕边距）；
+ * - 竖屏左右固定 [PLAYER_BAR_MIN_SIDE_DP] 再与刘海取较大者：滑条标题写的是"横屏控制条边距"，
+ *   不得改变竖屏控制条的位置；
  * - 上 = max(12dp, 刘海顶部内边距)：竖屏挖孔/刘海区；
  * - 下 = max(16dp, 导航栏底边距, 系统手势区底边距)：三键导航与手势导航都照顾到，防误触。
  * 沉浸全屏隐藏系统栏后导航栏内边距可能归零，固定下限仍保证按钮离底边 16dp。
@@ -34,10 +36,14 @@ internal fun fullscreenControlBarInsets(
     cutoutEndDp: Float,
     navigationBarBottomDp: Float,
     systemGestureBottomDp: Float,
-    sideInsetDp: Float = PLAYER_BAR_MIN_SIDE_DP
-): PlayerControlBarInsets = PlayerControlBarInsets(
-    start = maxOf(sideInsetDp, cutoutStartDp),
-    top = maxOf(PLAYER_BAR_MIN_TOP_DP, cutoutTopDp),
-    end = maxOf(sideInsetDp, cutoutEndDp),
-    bottom = maxOf(PLAYER_BAR_MIN_BOTTOM_DP, navigationBarBottomDp, systemGestureBottomDp)
-)
+    sideInsetDp: Float = PLAYER_BAR_MIN_SIDE_DP,
+    isLandscape: Boolean = true
+): PlayerControlBarInsets {
+    val sideBase = if (isLandscape) sideInsetDp else PLAYER_BAR_MIN_SIDE_DP
+    return PlayerControlBarInsets(
+        start = maxOf(sideBase, cutoutStartDp),
+        top = maxOf(PLAYER_BAR_MIN_TOP_DP, cutoutTopDp),
+        end = maxOf(sideBase, cutoutEndDp),
+        bottom = maxOf(PLAYER_BAR_MIN_BOTTOM_DP, navigationBarBottomDp, systemGestureBottomDp)
+    )
+}

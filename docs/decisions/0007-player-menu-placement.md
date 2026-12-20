@@ -1,6 +1,7 @@
 # 0007 — Player menus open on the side that fits
 
-Status: accepted
+Status: superseded
+Superseded by: 0050
 
 ## Problem
 

@@ -330,6 +330,7 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
             repo.localRating.collect { v ->
                 if (v != ratingFilter) {
                     ratingFilter = v
+                    _uiState.update { it.copy(ratingFilter = v) }
                     recompute()
                 }
             }
@@ -514,9 +515,26 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         recompute()
     }
 
-    fun setSortMode(m: SortMode) {
+    /**
+     * 选中排序后的**标签回显**（立即生效，不触发列表重算）。
+     *
+     * 列表重排在菜单收回动画落定后由调用方触发 [commitSortMode]，这样后台结果写回不会
+     * 卡进收回动画里掉帧、让每次收回时长看起来不一样。
+     */
+    fun previewSortMode(m: SortMode) {
         sortMode = m
+        _uiState.update { it.copy(sortMode = m) }
+    }
+
+    /** 收回动画结束后提交排序：重排列表并写回 [UiState]。 */
+    fun commitSortMode() {
         recompute()
+    }
+
+    fun setSortMode(m: SortMode) {
+        val changed = m != sortMode
+        previewSortMode(m)
+        if (changed) recompute()
     }
 
     /** 只写仓库真源，界面刷新由 init 里的订阅统一驱动。 */
@@ -524,13 +542,34 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         repo.setShowTags(value)
     }
 
-    fun setRatingFilter(value: String) {
+    /**
+     * 选中分级后的**标签回显**（立即生效，先写单一真源；列表重算留给 [commitRatingFilter]）。
+     * 与 [previewSortMode] 同理：重算不能在菜单收回动画途中写回。
+     */
+    fun previewRatingFilter(value: String) {
+        if (value != ratingFilter) {
+            ratingFilter = value
+            _uiState.update { it.copy(ratingFilter = value) }
+        }
         repo.setLocalRating(value)
     }
 
-    /** 清除分级筛选（返回键逐层清除用）。 */
+    /** 收回动画结束后提交分级筛选：按新分级重算列表并写回 [UiState]。 */
+    fun commitRatingFilter() {
+        recompute()
+    }
+
+    fun setRatingFilter(value: String) {
+        val changed = value != ratingFilter
+        previewRatingFilter(value)
+        if (changed) recompute()
+    }
+
+    /** 清除分级筛选（返回键逐层清除用，不经过菜单收回，立即重算）。 */
     fun clearRatingFilter() {
-        repo.setLocalRating("all")
+        val changed = ratingFilter != "all"
+        previewRatingFilter("all")
+        if (changed) recompute()
     }
 
     /**

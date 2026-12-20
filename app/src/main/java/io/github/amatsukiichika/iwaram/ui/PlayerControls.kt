@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.mandatorySystemGestures
@@ -50,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -58,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.graphics.Shadow
@@ -538,7 +542,7 @@ internal fun PlayerTopBar(
  * （弹出的 onDismissRequest 只覆盖"点外部关闭"那条路径）。
  * 宽度上限 92.dp：保证与右侧相邻 chip 不互相挤占（弹性组结构的硬保证）。
  * 弹出体用 [AnchorMenu]（而非 M3 DropdownMenu）：落位交给 [AnchorMenuGeometry]（方向、贴边距、
- * 内部滚动，展开方向与"盖住视频下缘"的代价见 `docs/decisions/0007-player-menu-placement.md`），
+ * 内部滚动，展开方向与"盖住视频下缘"的代价见 `docs/decisions/0050-fluid-anchor-menu.md`），
  * 行高压到 32dp（字号不变）。锚点范围必须每次布局都量进 `anchorRect`：位置、高度上限、缩放原点全靠它。
  */
 @Composable
@@ -552,13 +556,16 @@ private fun MenuChip(
     var menuOpen by remember { mutableStateOf(false) }
     // 锚点（chip 整块）在窗口内的像素范围 → 菜单的展开方向、高度上限、缩放原点。
     var anchorRect by remember { mutableStateOf(IntRect.Zero) }
+    var triggerVisible by remember { mutableStateOf(true) }
     Box(
-        Modifier.onGloballyPositioned { coords ->
-            val position = coords.positionInWindow()
-            val left = position.x.roundToInt()
-            val top = position.y.roundToInt()
-            anchorRect = IntRect(left, top, left + coords.size.width, top + coords.size.height)
-        }
+        Modifier
+            .onGloballyPositioned { coords ->
+                val position = coords.positionInWindow()
+                val left = position.x.roundToInt()
+                val top = position.y.roundToInt()
+                anchorRect = IntRect(left, top, left + coords.size.width, top + coords.size.height)
+            }
+            .alpha(if (triggerVisible) 1f else 0f)
     ) {
         Text(
             text = text,
@@ -600,7 +607,40 @@ private fun MenuChip(
                 menuOpen = false
                 onInteract()
             },
-            anchor = anchorRect
+            anchor = anchorRect,
+            onTriggerVisibleChange = { triggerVisible = it },
+            triggerContent = {
+                Box(Modifier.fillMaxSize()) {
+                    Text(
+                        text = text,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier
+                            .widthIn(max = 92.dp)
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                    if (badge) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 2.dp, y = (-2).dp)
+                                .size(13.dp)
+                                .border(1.2.dp, Color.White, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = tr("已下载", "Downloaded"),
+                                tint = Color.White,
+                                modifier = Modifier.size(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
         ) {
             menuContent { menuOpen = false }
         }
@@ -627,15 +667,17 @@ private fun rememberFullscreenControlBarInsets(): PlayerControlBarInsets {
     val cutoutPadding = cutout.asPaddingValues()
     val navigationPadding = WindowInsets.navigationBars.asPaddingValues()
     val gesturePadding = WindowInsets.mandatorySystemGestures.asPaddingValues()
-    // 左右内缩由设置滑条控制（适配不同屏幕边距）；系统遮挡更大时仍以系统值为准。
+    // 左右内缩由设置滑条控制（只作用于横屏）；竖屏固定 16dp，见 fullscreenControlBarInsets。
     val sideInsetDp by LocalAppRepository.current.playerSideInset.collectAsStateWithLifecycle()
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     return fullscreenControlBarInsets(
         cutoutStartDp = cutoutPadding.calculateStartPadding(layoutDirection).value,
         cutoutTopDp = cutoutPadding.calculateTopPadding().value,
         cutoutEndDp = cutoutPadding.calculateEndPadding(layoutDirection).value,
         navigationBarBottomDp = navigationPadding.calculateBottomPadding().value,
         systemGestureBottomDp = gesturePadding.calculateBottomPadding().value,
-        sideInsetDp = sideInsetDp
+        sideInsetDp = sideInsetDp,
+        isLandscape = isLandscape
     )
 }
 

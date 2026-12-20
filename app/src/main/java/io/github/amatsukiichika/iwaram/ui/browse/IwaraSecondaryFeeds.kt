@@ -24,8 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -42,11 +40,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -72,12 +74,15 @@ import io.github.amatsukiichika.iwaram.data.removePendingDownload
 import io.github.amatsukiichika.iwaram.i18n.AppLanguage
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.FastScrollbarBasic
+import io.github.amatsukiichika.iwaram.ui.components.AnchorMenu
+import io.github.amatsukiichika.iwaram.ui.components.AnchorMenuItem
 import io.github.amatsukiichika.iwaram.ui.components.debugAwareErrorText
 import io.github.amatsukiichika.iwaram.ui.components.horizontalSlideSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import kotlin.math.roundToInt
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -497,46 +502,78 @@ private fun DownloadHistoryList(cvm: IwaraClientViewModel, modifier: Modifier = 
                             Spacer(Modifier.weight(1f))
                             // ⋮ 菜单 —— 重新下载（丢失/失败）/ 移除任务 / 移除任务和文件。
                             var menuOpen by remember { mutableStateOf(false) }
-                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = tr("更多操作", "More actions"), modifier = Modifier.size(18.dp))
-                            }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                if (!entry.success || fileMissing) {
-                                    DropdownMenuItem(
-                                        text = { Text(tr("重新下载", "Retry download")) },
+                            var menuAnchor by remember { mutableStateOf(IntRect.Zero) }
+                            var triggerVisible by remember { mutableStateOf(true) }
+                            Box(
+                                Modifier
+                                    .onGloballyPositioned { coords ->
+                                        val position = coords.positionInWindow()
+                                        val x = position.x.roundToInt()
+                                        val y = position.y.roundToInt()
+                                        menuAnchor = IntRect(x, y, x + coords.size.width, y + coords.size.height)
+                                    }
+                                    .alpha(if (triggerVisible) 1f else 0f)
+                            ) {
+                                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = tr("更多操作", "More actions"), modifier = Modifier.size(18.dp))
+                                }
+                                AnchorMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false },
+                                    anchor = menuAnchor,
+                                    // M3 IconButton 的触摸布局是 48dp（即使写了 size(32.dp)，最小触摸区
+                                    // 仍会把布局撑到 48dp），18dp 图标居中：四边各收 15dp。
+                                    visualInsetY = 15.dp,
+                                    visualInsetX = 15.dp,
+                                    onTriggerVisibleChange = { triggerVisible = it },
+                                    triggerContent = {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Filled.MoreVert,
+                                                contentDescription = tr("更多操作", "More actions"),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    if (!entry.success || fileMissing) {
+                                        AnchorMenuItem(
+                                            text = tr("重新下载", "Retry download"),
+                                            onClick = {
+                                                menuOpen = false
+                                                cvm.startDownloadById(entry.videoId, scope = scope) { showDownloadToast(ctx, it) }
+                                            }
+                                        )
+                                    }
+                                    AnchorMenuItem(
+                                        text = tr("移除任务", "Remove task"),
                                         onClick = {
                                             menuOpen = false
-                                            cvm.startDownloadById(entry.videoId, scope = scope) { showDownloadToast(ctx, it) }
+                                            // 删记录是同步的（SharedPreferences.apply 的改动立刻对读可见），
+                                            // 但要先把**磁盘文件保留**、只清记录，所以统一走 suspend 版本保证顺序。
+                                            scope.launch {
+                                                removeHistoryOnly(repo, entry.videoId)
+                                                history = withContext(Dispatchers.IO) { repo.loadDownloadHistory() }
+                                            }
+                                        }
+                                    )
+                                    AnchorMenuItem(
+                                        text = tr("移除任务和文件", "Remove task and file"),
+                                        textColor = MaterialTheme.colorScheme.error,
+                                        onClick = {
+                                            menuOpen = false
+                                            // 等删除**真的做完**再刷新列表，并把"文件没删掉"的原因
+                                            // 弹出来 —— DocumentFile.delete() 内部吞掉异常后返回 false，若把
+                                            // 返回值丢掉又立刻刷新，就成了"条目消失了、文件还在"
+                                            // （即"删除文件无法使用"）。
+                                            scope.launch {
+                                                val err = removeHistoryAndFile(repo, ctx, entry.videoId, entry.localUri)
+                                                history = withContext(Dispatchers.IO) { repo.loadDownloadHistory() }
+                                                err?.let { showDownloadToast(ctx, it) }
+                                            }
                                         }
                                     )
                                 }
-                                DropdownMenuItem(
-                                    text = { Text(tr("移除任务", "Remove task")) },
-                                    onClick = {
-                                        menuOpen = false
-                                        // 删记录是同步的（SharedPreferences.apply 的改动立刻对读可见），
-                                        // 但要先把**磁盘文件保留**、只清记录，所以统一走 suspend 版本保证顺序。
-                                        scope.launch {
-                                            removeHistoryOnly(repo, entry.videoId)
-                                            history = withContext(Dispatchers.IO) { repo.loadDownloadHistory() }
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(tr("移除任务和文件", "Remove task and file"), color = MaterialTheme.colorScheme.error) },
-                                    onClick = {
-                                        menuOpen = false
-                                        // 等删除**真的做完**再刷新列表，并把"文件没删掉"的原因
-                                        // 弹出来 —— DocumentFile.delete() 内部吞掉异常后返回 false，若把
-                                        // 返回值丢掉又立刻刷新，就成了"条目消失了、文件还在"
-                                        // （即"删除文件无法使用"）。
-                                        scope.launch {
-                                            val err = removeHistoryAndFile(repo, ctx, entry.videoId, entry.localUri)
-                                            history = withContext(Dispatchers.IO) { repo.loadDownloadHistory() }
-                                            err?.let { showDownloadToast(ctx, it) }
-                                        }
-                                    }
-                                )
                             }
                         }
                     }
