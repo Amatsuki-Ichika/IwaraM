@@ -4,6 +4,8 @@ Short, user-facing update notes for the GitHub Releases page, grouped as Added /
 
 ## [Unreleased]
 
+## [0.3.0]
+
 ### Added
 
 - A redesigned four-step first-run guide — Welcome, video folder (optional), Iwara sign-in (optional) and Confirm — with push-and-flow page transitions, a shared sign-in card and a finish that enlarges the top icon to the centre and opens into the app through the play triangle.
@@ -19,4 +21,5 @@ Short, user-facing update notes for the GitHub Releases page, grouped as Added /
 ### Changed
 
 - Pop-up menus, search bars, pill indicators, dialogs and bottom drawers share one motion language with velocity-driven blur.
+- Press feedback on buttons, pill selectors, cards and rows is a slight press tilt instead of a Material ripple.
 - Settings choices of up to four options use equal segments; longer lists open from a dropdown row.

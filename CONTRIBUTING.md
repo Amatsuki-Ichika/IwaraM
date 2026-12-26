@@ -145,7 +145,8 @@ derived from `versionName` automatically (major\*1,000,000 + minor\*1,000 + patc
 pre-release suffix ignored). The workflow runs the unit tests, builds the signed APK on the tag, verifies
 the signature with `apksigner` and uploads the APK plus its `.sha256` checksum to a GitHub
 Release. The release body starts with two shields.io `for-the-badge` buttons for the APK and
-`.sha256` (colour `4B67B4`, label colour `2B3245`), followed by the version's short
+`.sha256` (each a darker label and a brighter value in its own hue: blue for Download, violet for
+Checksum), followed by the version's short
 `RELEASE_NOTES.md` section (for an RC without a versioned section, its `[Unreleased]` section;
 the CHANGELOG section when `RELEASE_NOTES.md` has no entry for the release), then links to the
 full CHANGELOG and the compare
