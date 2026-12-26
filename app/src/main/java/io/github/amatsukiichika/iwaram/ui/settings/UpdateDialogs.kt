@@ -25,16 +25,6 @@ import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.components.AppDialog
 import kotlin.math.roundToInt
 
-/** 发布说明在弹窗里最多展示的字符数（GitHub Release 正文可能很长）。 */
-private const val RELEASE_NOTES_LIMIT = 400
-
-/** 截断后的发布说明；空正文返回 null（不显示说明区）。 */
-private fun releaseNotes(body: String): String? {
-    val notes = body.trim()
-    if (notes.isEmpty()) return null
-    return if (notes.length > RELEASE_NOTES_LIMIT) notes.take(RELEASE_NOTES_LIMIT) + "…" else notes
-}
-
 /**
  * 应用内更新的全部弹窗（同一时刻至多一个）。
  *
@@ -66,7 +56,7 @@ fun UpdateDialogs(updateVm: UpdateViewModel, onDismiss: () -> Unit) {
         )
         is UpdateUiState.Available -> {
             val release = current.release
-            val notes = releaseNotes(release.body)
+            val notes = formatReleaseNotes(release.body)
             AppDialog(
                 visible = true,
                 onDismiss = close,

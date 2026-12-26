@@ -8,7 +8,7 @@ The pull request template asks for 451 words across five sections, including a f
 
 ## Decision
 
-The pull request template keeps five sections: Summary, Changes, Testing, AI usage and Notes. AI usage is one line naming the level and who made the decisions; the checklist is gone, and a hidden link points at the definition of done in AGENTS.md. The release body contains the version's CHANGELOG section (the [Unreleased] section for an RC), the APK name and `.sha256`, a compare link to the previous stable tag, and one line for a pre-release; it does not list commits. CHANGELOG entries are one sentence of at most 35 words, state the user-visible result, and keep settings paths, defaults and limits. A stable section opens with one sentence that becomes the release body's introduction.
+The pull request template keeps five sections: Summary, Changes, Testing, AI usage and Notes. AI usage is one line naming the level and who made the decisions; the checklist is gone, and a hidden link points at the definition of done in AGENTS.md. The release body format is owned by [0070](0070-release-page-buttons-flat-badges-and-short-notes.md): a short update log, download buttons and links; it does not list commits. CHANGELOG entries are one sentence of at most 35 words, state the user-visible result, and keep settings paths, defaults and limits. A stable section opens with one sentence that summarises the release.
 
 ## Alternatives considered
 

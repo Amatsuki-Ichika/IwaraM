@@ -179,7 +179,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      # Only CHANGELOG.md is needed here, for the release body.
+      # Only the changelog and release-notes files are needed here, for the release body.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download release assets
@@ -187,30 +187,51 @@ jobs:
         with:
           name: release-assets
 
-      # Curated release body: the CHANGELOG section for this version (or [Unreleased] while an RC
-      # has no versioned section), the APK name and checksum, and a compare link to the previous
-      # stable tag. No commit list: the CHANGELOG is the list.
+      # Release body: shields.io for-the-badge download buttons first, then the version's short
+      # update log from RELEASE_NOTES.md (a release candidate uses its versioned section or
+      # [Unreleased]), then links to the full CHANGELOG and the compare view. When
+      # RELEASE_NOTES.md has no entry for the release, the CHANGELOG section is shown instead. No
+      # commit list: the changelog is the list.
       - name: Build release body
         env:
           VERSION: ${{ needs.build.outputs.version }}
           PREVIOUS_TAG: ${{ needs.build.outputs.previous_tag }}
         run: |
           section() {
-            awk -v header="## [$1]" 'index($0, header) == 1 { flag = 1; next } /^## / { flag = 0 } flag' CHANGELOG.md
+            awk -v header="## [$1]" 'index($0, header) == 1 { flag = 1; next } /^## / { flag = 0 } flag' "$2" \
+              | awk 'NF { started = 1 } started'
           }
-          BODY="$(section "$VERSION")"
-          if [ -z "$BODY" ]; then
-            BODY="$(section Unreleased)"
+          NOTES=""
+          if [ -f RELEASE_NOTES.md ]; then
+            NOTES="$(section "$VERSION" RELEASE_NOTES.md)"
           fi
-          if [ -z "$BODY" ]; then
-            BODY="See [CHANGELOG.md](https://github.com/Amatsuki-Ichika/IwaraM/blob/main/CHANGELOG.md) for what is new in this release."
+          if [[ "$GITHUB_REF_NAME" == *-* ]] && [ -z "$NOTES" ] && [ -f RELEASE_NOTES.md ]; then
+            # A release candidate without a versioned section uses the pending [Unreleased] notes.
+            NOTES="$(section Unreleased RELEASE_NOTES.md)"
           fi
+          if [ -z "$NOTES" ]; then
+            NOTES="$(section "$VERSION" CHANGELOG.md)"
+          fi
+          if [ -z "$NOTES" ]; then
+            NOTES="$(section Unreleased CHANGELOG.md)"
+          fi
+          if [ -z "$NOTES" ]; then
+            NOTES="See [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md) for what is new in this release."
+          fi
+          REPO_URL="https://github.com/${GITHUB_REPOSITORY}"
+          ASSET="IwaraM-${VERSION}-arm64-v8a.apk"
+          DOWNLOAD_URL="${REPO_URL}/releases/download/${GITHUB_REF_NAME}/${ASSET}"
+          BUTTON_DL="[![Android arm64 | Download](https://img.shields.io/badge/Android%20arm64-Download-4B67B4?style=for-the-badge&logo=android&logoColor=white&labelColor=2B3245)](${DOWNLOAD_URL})"
+          BUTTON_SHA="[![Checksum | .sha256](https://img.shields.io/badge/Checksum-.sha256-4B67B4?style=for-the-badge&labelColor=2B3245)](${DOWNLOAD_URL}.sha256)"
           {
             echo "RELEASE_BODY<<EOF"
-            printf '%s\n\n' "$BODY"
-            printf '**Download:** `IwaraM-%s-arm64-v8a.apk` and its `.sha256` (Android 8.0+, arm64).\n\n' "$VERSION"
+            printf '%s %s\n\n' "$BUTTON_DL" "$BUTTON_SHA"
+            printf '%s\n\n' "$NOTES"
             if [ -n "$PREVIOUS_TAG" ]; then
-              printf '**Full Changelog**: https://github.com/Amatsuki-Ichika/IwaraM/compare/%s...v%s\n\n' "$PREVIOUS_TAG" "$VERSION"
+              printf '**Full changelog**: [CHANGELOG.md](%s/blob/%s/CHANGELOG.md) · [compare %s...v%s](%s/compare/%s...v%s)\n\n' \
+                "$REPO_URL" "$GITHUB_REF_NAME" "$PREVIOUS_TAG" "$VERSION" "$REPO_URL" "$PREVIOUS_TAG" "$VERSION"
+            else
+              printf '**Full changelog**: [CHANGELOG.md](%s/blob/%s/CHANGELOG.md)\n\n' "$REPO_URL" "$GITHUB_REF_NAME"
             fi
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then
               printf '> This is a pre-release build.\n'
