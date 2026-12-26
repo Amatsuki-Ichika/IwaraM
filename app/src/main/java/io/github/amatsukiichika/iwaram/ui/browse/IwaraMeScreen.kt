@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -27,16 +25,13 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
-import io.github.amatsukiichika.iwaram.ui.components.PressButton as Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,9 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.amatsukiichika.iwaram.i18n.tr
@@ -55,8 +48,9 @@ import io.github.amatsukiichika.iwaram.ui.FastScrollbarBasic
 import io.github.amatsukiichika.iwaram.ui.components.AppDialog
 import io.github.amatsukiichika.iwaram.ui.components.AppEntryCard
 import io.github.amatsukiichika.iwaram.ui.components.AvatarImage
+import io.github.amatsukiichika.iwaram.ui.components.IwaraLoginForm
+import io.github.amatsukiichika.iwaram.ui.components.IwaraLoginHero
 import io.github.amatsukiichika.iwaram.ui.components.ReportMainContentScrollActivity
-import io.github.amatsukiichika.iwaram.ui.components.debugAwareErrorText
 
 /** 底栏「我的」tab：登录 / 个人信息 / 播放列表 / 关注列表。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,8 +78,6 @@ fun IwaraMeScreen(
 @Composable
 private fun LoginForm(cvm: IwaraClientViewModel, actions: IwaraNavActions) {
     val session by cvm.session.collectAsStateWithLifecycle()
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
     val scrollState = rememberScrollState()
     // 滚动期间停录宿主的整屏背景（我的页在主内容录制子树里）。
     ReportMainContentScrollActivity { scrollState.isScrollInProgress }
@@ -95,64 +87,33 @@ private fun LoginForm(cvm: IwaraClientViewModel, actions: IwaraNavActions) {
         Modifier.fillMaxSize()
             .verticalScroll(scrollState)
             .imePadding()
-            .padding(24.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(tr("登录 Iwara 账号", "Sign in to Iwara"), style = MaterialTheme.typography.titleLarge)
+        IwaraLoginHero(signedIn = false, avatarUrl = null, username = "")
+        Spacer(Modifier.size(6.dp))
         Text(
-            tr(
-                "仅发送到 iwara.tv 官方接口；本机只保存会话令牌",
-                "Sent only to the official iwara.tv API; only a session token is stored on this device"
-            ),
-            style = MaterialTheme.typography.bodySmall,
+            tr("登录 Iwara 账号", "Sign in to Iwara"),
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            tr("登录后可订阅、收藏、点赞与评论。", "Subscribe, favorite, like and comment."),
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp, bottom = 20.dp)
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp)
         )
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text(tr("邮箱或用户名", "Email or username")) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+        IwaraLoginForm(
+            busy = session.busy,
+            message = session.message,
+            onSubmit = cvm::login,
+            modifier = Modifier.padding(top = 18.dp)
         )
-        Spacer(Modifier.size(10.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text(tr("密码", "Password")) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done
-            ),
-            keyboardActions = KeyboardActions(onDone = { cvm.login(email, password) }),
-            modifier = Modifier.fillMaxWidth()
-        )
-        session.message?.let {
-            Text(
-                // 普通模式显示人话（登录失败的技术细节按 debug 开关取轨）
-                debugAwareErrorText(it),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-        }
-        Spacer(Modifier.size(16.dp))
-        Button(
-            onClick = { cvm.login(email, password) },
-            enabled = !session.busy,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (session.busy) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.size(8.dp))
-            }
-            Text(if (session.busy) tr("登录中…", "Signing in…") else tr("登录", "Sign in"))
-        }
         Spacer(Modifier.size(20.dp))
         SettingsEntryRow(actions)
+        Spacer(Modifier.size(24.dp))
     }
 }
 

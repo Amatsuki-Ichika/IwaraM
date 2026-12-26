@@ -138,7 +138,9 @@ import io.github.amatsukiichika.iwaram.ui.IntegrityCheckController
 import io.github.amatsukiichika.iwaram.ui.IntegrityCheckTarget
 import io.github.amatsukiichika.iwaram.ui.OnlineNetState
 import io.github.amatsukiichika.iwaram.ui.OnlineVideoExtras
+import io.github.amatsukiichika.iwaram.ui.OnboardingMotion
 import io.github.amatsukiichika.iwaram.ui.OnboardingScreen
+import io.github.amatsukiichika.iwaram.ui.OnboardingLaunchReveal
 import io.github.amatsukiichika.iwaram.ui.PlayerScreen
 import io.github.amatsukiichika.iwaram.ui.QualityOption
 import io.github.amatsukiichika.iwaram.ui.RelatedVideo
@@ -655,6 +657,8 @@ class MainActivity : ComponentActivity() {
             // Activity 重建、进程被系统回收后的恢复不重播，从最近任务划掉后再启动会重新播放。
             // 遮罩盖在主页之上，播放期间吞掉触摸。
             var showSplash by rememberSaveable { mutableStateOf(true) }
+            // 首次引导收尾：确认页「开始使用」（或跳过确认）后，根层先把上方图标放大到中央，再接与冷启动相同的开屏动画。
+            var onboardingReveal by remember { mutableStateOf<OnboardingMotion.RevealStart?>(null) }
 
             IwaraTheme(
                 darkTheme = darkTheme,
@@ -751,7 +755,8 @@ class MainActivity : ComponentActivity() {
                                 app = app,
                                 updateVm = updateVm,
                                 topBarContentPx = mainTopBarContentPx,
-                                onTopBarContentHeight = { mainTopBarContentPx = it }
+                                onTopBarContentHeight = { mainTopBarContentPx = it },
+                                onStartOnboardingReveal = { start -> onboardingReveal = start }
                             )
                         }
                         // 抽屉背景遮罩：全 app 唯一一层，全屏单层黑；alpha 由 SheetScrimState 逐帧
@@ -780,6 +785,19 @@ class MainActivity : ComponentActivity() {
                                 splashReleased = splashReleased,
                                 markRect = splashMarkRect,
                                 onFinished = { showSplash = false }
+                            )
+                        }
+                        val reveal = onboardingReveal
+                        if (reveal != null) {
+                            OnboardingLaunchReveal(
+                                startIcon = reveal.icon,
+                                onRevealRequest = {
+                                    app.repository.setAdultConfirmed(true)
+                                    app.repository.setOnboardingDone(true)
+                                },
+                                onFinished = { onboardingReveal = null },
+                                // 复用冷启动量到的系统启动图标志矩形：放大到哪、开屏标志就落在哪。
+                                markRect = splashMarkRect
                             )
                         }
                     }
@@ -861,7 +879,9 @@ class MainActivity : ComponentActivity() {
         updateVm: UpdateViewModel,
         /** 顶栏内容（药丸行 / 搜索行 / 附加行）实测高度（px）；由根部背景填充条共用同一份高度。 */
         topBarContentPx: Int,
-        onTopBarContentHeight: (Int) -> Unit
+        onTopBarContentHeight: (Int) -> Unit,
+        /** 首次引导收尾：让根层先放大上方图标到中央，再接与冷启动相同的开屏动画（合入 → 三角孔放大）揭示主界面；参数含图标起点矩形。 */
+        onStartOnboardingReveal: (OnboardingMotion.RevealStart) -> Unit
     ) {
         val context = this@MainActivity
         val folderPicker = rememberLauncherForActivityResult(
@@ -897,7 +917,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // 首次使用引导：引导未完成时整屏渲染引导页（完成/跳过后写 prefs，之后不再出现）。
-        // 只做状态编排——选目录复用上面两个 launcher，语言切换立即生效并落盘，其余偏好走 ViewModel。
+        // 只做状态编排——选文件夹复用上面的 launcher，语言切换立即生效并落盘，登录/退出走 IwaraClientViewModel。
         // 注意：这里提前 return，主界面那批 remember 在引导完成后才首次创建（Compose 按分支处理，安全）。
         val repository = LocalAppRepository.current
         val onboardingDone by repository.onboardingDone.collectAsStateWithLifecycle()
@@ -915,15 +935,11 @@ class MainActivity : ComponentActivity() {
         val languagePref by repository.language.collectAsStateWithLifecycle()
         if (!onboardingDone) {
             val libraryName by repository.rootName.collectAsStateWithLifecycle()
-            val downloadName by repository.downloadRootName.collectAsStateWithLifecycle()
-            val defaultR18 by vm.defaultR18Flow.collectAsStateWithLifecycle()
-            val showTags by vm.showTagsFlow.collectAsStateWithLifecycle()
+            val session by cvm.session.collectAsStateWithLifecycle()
             OnboardingScreen(
                 language = LanguageMode.fromPref(languagePref),
                 libraryName = libraryName.takeIf { it.isNotBlank() },
-                downloadName = downloadName.takeIf { it.isNotBlank() },
-                defaultR18 = defaultR18,
-                showTags = showTags,
+                session = session,
                 onLanguageChange = { mode ->
                     AppLanguage.set(mode)
                     repository.setLanguage(mode.toPref())
@@ -931,20 +947,12 @@ class MainActivity : ComponentActivity() {
                     vm.onLanguageChanged()
                 },
                 onPickLibrary = { folderPicker.launch(null) },
-                onPickDownload = { downloadFolderPicker.launch(null) },
-                onClearDownload = { vm.setDownloadRoot(null) },
-                onDefaultR18Change = { vm.setDefaultR18(it) },
-                onShowTagsChange = { vm.setShowTags(it) },
-                // 两条收尾路径（开始使用/跳过）都先记录 18+ 自我声明：跳过路径已在引导页内
-                // 经确认对话框同意，因此这里不再区分。
-                onFinish = {
-                    repository.setAdultConfirmed(true)
-                    repository.setOnboardingDone(true)
-                },
-                onSkip = {
-                    repository.setAdultConfirmed(true)
-                    repository.setOnboardingDone(true)
-                }
+                onLogin = { email, password -> cvm.login(email, password) },
+                onLogout = { cvm.logout() },
+                // 收尾（开始使用 / 跳过确认）把上方图标的屏幕矩形交给根层：先放大到中央，再接
+                // 与冷启动相同的开屏动画；放大结束、黑幕全黑时才写入 18+ 自我声明与引导完成标记，
+                // 主界面在随后的合入黑幕下完成首帧布局。
+                onStartLaunch = onStartOnboardingReveal
             )
             return
         }

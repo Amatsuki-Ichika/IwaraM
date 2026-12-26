@@ -6,6 +6,7 @@ Short, user-facing update notes for the GitHub Releases page, grouped as Added /
 
 ### Added
 
+- A redesigned four-step first-run guide — Welcome, video folder (optional), Iwara sign-in (optional) and Confirm — with push-and-flow page transitions, a shared sign-in card and a finish that enlarges the top icon to the centre and opens into the app through the play triangle.
 - Local library: Videos / Authors / Tags tabs and a four-field sort (Published, Downloaded, Views / Video count, Likes) that remembers each field's direction.
 - Skeleton placeholders across every Iwara section, author page, favorites and list screen, replaced in place as data arrives.
 - Friend button on author pages, private and embedded video badges, a landscape control-margin slider, and a cold-start mark that matches the system splash icon.
