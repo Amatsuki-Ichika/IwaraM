@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+This release is a motion and polish pass: a redesigned four-step first-run guide with a shared sign-in card, one unified motion language for menus, pills, text, pages and dialogs, skeleton loading and the reworked local library, plus a broad sweep of player, paging and overlay fixes.
+
 ### Added
 
 - The first-run guide is now four steps — Welcome to IwaraM (interface language), Choose your local folder, Sign in to Iwara and Confirm and start — and the download folder, Default R18 and Show tags on cards pages are removed (those settings keep their defaults and stay in Settings). The video folder and sign-in steps are optional: the primary button reads Skip until a folder is chosen or sign-in succeeds and becomes Next through the Flow label transition, while the top-right Skip that skips the whole guide still opens the 18+ dialog and now appears only on Welcome. Pages push and flow: the incoming page slides in from 34 dp along the travel direction over 470 ms with a 7 dp blur clearing, the outgoing page leaves over 260 ms, and hero, heading and controls enter on a 42 ms stagger; the stepper fills the current segment over 460 ms, the flat folder fan pops four solid-tonal cards out on a 55 ms stagger, icons and the check badge pop in once, and the guide carries no halo circles, tagline or hint copy. The guide's icons are the packaged launcher icon (whose mark is centred by visual weight rather than its bounding box). Get started (or confirming Skip) first enlarges the page's top icon into the centre of the screen while the backdrop fades to black, then plays the same sequence as the cold-start splash — the white mark merges into the play triangle with motion-blur trails, holds for a beat and then the play-triangle hole opens into the main screen.
@@ -555,7 +559,8 @@ First public release.
   frosted-glass treatment for the bars.
 - **Crash log capture** — uncaught exceptions are written to a file for troubleshooting.
 
-[Unreleased]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.1...v0.2.2
