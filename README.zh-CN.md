@@ -13,16 +13,16 @@
 <p align="center"><a href="https://iwara.tv">iwara.tv</a> 的非官方 Android 客户端，Kotlin + Jetpack Compose 编写：浏览站点内容、维护可搜索的本地库，并支持可选的 GPU 超分辨率播放。</p>
 
 <p align="center">
-  <a href="https://github.com/Amatsuki-Ichika/IwaraM/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Amatsuki-Ichika/IwaraM/ci.yml?label=CI&amp;style=flat-square&amp;labelColor=2B3245&amp;color=4B67B4"></a>
-  <a href="https://developer.android.com/about/versions/oreo"><img alt="Android 8+ (API 26)" src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-4B67B4?style=flat-square&amp;logo=android&amp;logoColor=white&amp;labelColor=2B3245"></a>
-  <a href="LICENSE"><img alt="许可证：AGPL-3.0" src="https://img.shields.io/badge/License-AGPL--3.0-4B67B4?style=flat-square&amp;labelColor=2B3245"></a>
-  <a href="https://kotlinlang.org"><img alt="Kotlin + Jetpack Compose" src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-4B67B4?style=flat-square&amp;logo=kotlin&amp;logoColor=white&amp;labelColor=2B3245"></a>
-  <a href="https://github.com/Amatsuki-Ichika/IwaraM/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/Amatsuki-Ichika/IwaraM?sort=semver&amp;label=latest&amp;style=flat-square&amp;labelColor=2B3245&amp;color=4B67B4"></a>
+  <a href="https://github.com/Amatsuki-Ichika/IwaraM/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Amatsuki-Ichika/IwaraM/ci.yml?label=CI&amp;style=flat-square"></a>
+  <a href="https://developer.android.com/about/versions/oreo"><img alt="Android 8+ (API 26)" src="https://img.shields.io/badge/Android-8%2B%20%7C%20API%2026-3DDC84?style=flat-square&amp;logo=android&amp;logoColor=white"></a>
+  <a href="LICENSE"><img alt="许可证：AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square"></a>
+  <a href="https://kotlinlang.org"><img alt="Kotlin + Compose" src="https://img.shields.io/badge/Kotlin%20%2B%20Compose-7F52FF?style=flat-square&amp;logo=kotlin&amp;logoColor=white"></a>
+  <a href="https://github.com/Amatsuki-Ichika/IwaraM/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/Amatsuki-Ichika/IwaraM?sort=semver&amp;style=flat-square"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Amatsuki-Ichika/IwaraM/releases/latest"><img alt="Android arm64 | Download" src="https://img.shields.io/badge/Android%20arm64-Download-4B67B4?style=for-the-badge&amp;logo=android&amp;logoColor=white&amp;labelColor=2B3245"></a>
-  <a href="https://github.com/Amatsuki-Ichika/IwaraM/releases/latest"><img alt="Checksum | .sha256" src="https://img.shields.io/badge/Checksum-.sha256-4B67B4?style=for-the-badge&amp;labelColor=2B3245"></a>
+  <a href="https://github.com/Amatsuki-Ichika/IwaraM/releases/latest"><img alt="Android arm64 | Download" src="https://img.shields.io/badge/Android%20arm64-Download-2F7DD1?style=for-the-badge&amp;logo=android&amp;logoColor=white&amp;labelColor=183362"></a>
+  <a href="https://github.com/Amatsuki-Ichika/IwaraM/releases/latest"><img alt="Checksum | .sha256" src="https://img.shields.io/badge/Checksum-.sha256-8A63D2?style=for-the-badge&amp;labelColor=372463"></a>
 </p>
 
 <div align="center">

@@ -221,8 +221,8 @@ jobs:
           REPO_URL="https://github.com/${GITHUB_REPOSITORY}"
           ASSET="IwaraM-${VERSION}-arm64-v8a.apk"
           DOWNLOAD_URL="${REPO_URL}/releases/download/${GITHUB_REF_NAME}/${ASSET}"
-          BUTTON_DL="[![Android arm64 | Download](https://img.shields.io/badge/Android%20arm64-Download-4B67B4?style=for-the-badge&logo=android&logoColor=white&labelColor=2B3245)](${DOWNLOAD_URL})"
-          BUTTON_SHA="[![Checksum | .sha256](https://img.shields.io/badge/Checksum-.sha256-4B67B4?style=for-the-badge&labelColor=2B3245)](${DOWNLOAD_URL}.sha256)"
+          BUTTON_DL="[![Android arm64 | Download](https://img.shields.io/badge/Android%20arm64-Download-2F7DD1?style=for-the-badge&logo=android&logoColor=white&labelColor=183362)](${DOWNLOAD_URL})"
+          BUTTON_SHA="[![Checksum | .sha256](https://img.shields.io/badge/Checksum-.sha256-8A63D2?style=for-the-badge&labelColor=372463)](${DOWNLOAD_URL}.sha256)"
           {
             echo "RELEASE_BODY<<EOF"
             printf '%s %s\n\n' "$BUTTON_DL" "$BUTTON_SHA"
