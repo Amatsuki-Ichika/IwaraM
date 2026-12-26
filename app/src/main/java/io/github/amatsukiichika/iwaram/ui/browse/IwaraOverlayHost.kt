@@ -3,17 +3,20 @@ package io.github.amatsukiichika.iwaram.ui.browse
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -27,6 +30,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -39,10 +43,19 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.amatsukiichika.iwaram.ui.ACTIVE_BACK_MOTION_CURVE
+import io.github.amatsukiichika.iwaram.ui.ACTIVE_BACK_MOTION_DURATION
+import io.github.amatsukiichika.iwaram.ui.ACTIVE_BACK_MOTION_STYLE
 import io.github.amatsukiichika.iwaram.ui.COVER_DIM_ALPHA
 import io.github.amatsukiichika.iwaram.ui.COVER_MOTION_MS
 import io.github.amatsukiichika.iwaram.ui.COVER_SHIFT_DP
 import io.github.amatsukiichika.iwaram.ui.BackVelocityTracker
+import io.github.amatsukiichika.iwaram.ui.backCoverDimAlpha
+import io.github.amatsukiichika.iwaram.ui.backCoverShiftPx
+import io.github.amatsukiichika.iwaram.ui.backCurtainClipShape
+import io.github.amatsukiichika.iwaram.ui.backExitDurationMs
+import io.github.amatsukiichika.iwaram.ui.backPageState
+import io.github.amatsukiichika.iwaram.ui.easing
 import io.github.amatsukiichika.iwaram.ui.LocalVideoActionsDialogs
 import io.github.amatsukiichika.iwaram.ui.LocalVideoActionsSheet
 import io.github.amatsukiichika.iwaram.ui.VideoViewModel
@@ -52,8 +65,10 @@ import io.github.amatsukiichika.iwaram.ui.rememberAdaptivePageShape
 import io.github.amatsukiichika.iwaram.data.IwaraVideoItem
 import io.github.amatsukiichika.iwaram.data.VideoEntity
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /**
  * 进入/退场参数，与 MainActivity 的设置页/播放页覆盖层一致。
@@ -150,6 +165,28 @@ fun IwaraOverlayHost(
     //   重组整页（作者页头部+吸顶栏、播放页顶底栏全部重跑）；只在绘制相位读，拖动就只剩重绘。
     var gestureSeq by remember { mutableStateOf<Long?>(null) }
     var gestureProgress by remember { mutableFloatStateOf(0f) }
+    // 手势取消（系统中断 / 没越过阈值）时把跟手进度平滑收回 0：不瞬移，与主内容让位回位同步。
+    val settleScope = rememberCoroutineScope()
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+    val settleMs = ACTIVE_BACK_MOTION_DURATION.ms
+    fun settleGestureBack() {
+        val start = gestureProgress
+        if (start <= 0.0005f) {
+            gestureSeq = null
+            gestureProgress = 0f
+            return
+        }
+        settleJob?.cancel()
+        settleJob = settleScope.launch {
+            animate(
+                initialValue = start,
+                targetValue = 0f,
+                animationSpec = tween(settleMs, easing = FastOutSlowInEasing)
+            ) { value, _ -> gestureProgress = value }
+            gestureSeq = null
+            gestureProgress = 0f
+        }
+    }
     // 外部层（播放页/设置页）的跟手进度：同样只在绘制/协程相位读，不因拖动重组栈内页。
     val coveredByOtherProgressNow = rememberUpdatedState(coveredByOtherProgress)
     // 已松手弹栈、但退场动画还在播的页 → 松手瞬间冻结的位移比例。退场期间必须继续按这个位移绘制，
@@ -263,26 +300,42 @@ fun IwaraOverlayHost(
     when (val sheet = overlays.lastOrNull()?.overlay) {
         is IwaraOverlay.VideoActions ->
             VideoActionsSheet(sheet.video, cvm, actions, { onPop() }, sheet.pickPlaylistDirectly, onCheckIntegrity)
-        is IwaraOverlay.LocalVideoActions -> AppBottomSheet(onDismiss = { onPop() }) {
+        is IwaraOverlay.LocalVideoActions -> AppBottomSheet(
+            onDismiss = { onPop() },
+            title = sheet.video.title
+        ) {
+            // 动作会拉起居中弹窗：先走完抽屉自身的退场动画，再在 after 里打开弹窗（不闪切）。
+            val sheetController = io.github.amatsukiichika.iwaram.ui.components.LocalSheetController.current
             LocalVideoActionsSheet(
                 video = sheet.video,
                 onManualLink = {
-                    localLinkTarget = sheet.video
-                    onPop()
+                    sheetController?.closeThen { localLinkTarget = sheet.video }
+                        ?: run {
+                            localLinkTarget = sheet.video
+                            onPop()
+                        }
                 },
                 onRemoveFromLibrary = {
-                    localPendingRemove = sheet.video
-                    onPop()
+                    sheetController?.closeThen { localPendingRemove = sheet.video }
+                        ?: run {
+                            localPendingRemove = sheet.video
+                            onPop()
+                        }
                 },
                 onPermanentDelete = {
-                    localPendingDelete = sheet.video
-                    onPop()
+                    sheetController?.closeThen { localPendingDelete = sheet.video }
+                        ?: run {
+                            localPendingDelete = sheet.video
+                            onPop()
+                        }
                 },
                 onCheckIntegrity = {
-                    onPop()
-                    onCheckLocalIntegrity(sheet.video)
-                },
-                onDismiss = { onPop() }
+                    sheetController?.closeThen { onCheckLocalIntegrity(sheet.video) }
+                        ?: run {
+                            onPop()
+                            onCheckLocalIntegrity(sheet.video)
+                        }
+                }
             )
         }
         is IwaraOverlay.ImageActions ->
@@ -326,6 +379,9 @@ fun IwaraOverlayHost(
         val velocity = BackVelocityTracker()
         try {
             flow.collect { event ->
+                // 上一次取消的回收动画若还在跑，先停掉，避免和新的跟手争同一个进度。
+                settleJob?.cancel()
+                settleJob = null
                 // 若上一页还在退场（已不在栈里），本次手势重新绑定到当前栈顶（动作面板不参与）。
                 gestureSeq = gestureSeq?.takeIf { s -> overlays.any { it.seq == s } }
                     ?: overlays.lastOrNull { !it.isActionSheet }?.seq
@@ -337,23 +393,22 @@ fun IwaraOverlayHost(
         } finally {
             // 手势状态**无条件释放**。若把复位写在 try 末尾 + catch 分支里，
             //   任何第三条退出路径（协程被取消/被打断）都会让 gestureProgress / 主内容的 cover 卡住
-            //   ⇒ "复位不完全、底页位置错位"。finally 里不挂起，安全。
+            //   ⇒ "复位不完全、底页位置错位"。此处不挂起，安全。
             val target = gestureSeq
             if (completed) {
                 // 手势完成：先冻结位移与速度（退场页要按冻结值带着动量继续滑出，不跳回屏幕中央），
                 // 再清空绑定。
                 if (target != null) {
                     frozenGesture[target] = gestureProgress
-                    frozenVelocity[target] = velocity.velocity()
+                    frozenVelocity[target] = velocity.velocityAt(System.nanoTime())
                 }
                 gestureSeq = null
                 gestureProgress = 0f
             } else {
-                // 取消（没越过阈值松手 / 系统中断）—— **保留** gestureSeq、只把进度归零。
-                //   这样被拖的那层 translation 立即回 0、被它盖住的那层 cover 立即回 1（snap 目标）；
-                //   gestureSeq 留着，下一次手势的 collect 会重新绑定到当前栈顶（上面那行 takeIf 已兼容）。
-                gestureProgress = 0f
+                // 取消（没越过阈值松手 / 系统中断）—— 把主内容的让位交给 tween 回位，
+                // 被拖的页从当前进度平滑滑回 0（settleGestureBack），不瞬移回原位。
                 onBackProgress(null)
+                settleGestureBack()
             }
         }
         // 手势完成才弹栈；取消（异常/中断）不弹。
@@ -404,36 +459,44 @@ private fun OverlayPage(
     onExited: () -> Unit
 ) {
     val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    // 预测返回动效已固定为「分移 · 标准曲线 · 标准 320ms」（相关开发者设置项已移除）。
+    val backMotionStyle = ACTIVE_BACK_MOTION_STYLE
+    val backMotionCurve = ACTIVE_BACK_MOTION_CURVE
+    val backMotionDuration = ACTIVE_BACK_MOTION_DURATION
+    val motionDensity = LocalDensity.current
+    val styleCoverShiftPx = backCoverShiftPx(backMotionStyle, screenWidthPx, coverShiftPx)
+    val styleCoverDimAlpha = backCoverDimAlpha(backMotionStyle)
     // 进入动画用初值直接触发：首帧即开始滑入，不会先空一帧。
-    // 退场由 animateExit 翻 true 触发。用 **SideEffect**（组合提交后同步执行）而不是 LaunchedEffect：
-    //   后者要等协程派发，松手到退场起播会多出一帧静止，正好落在"顿一下"的手感上。
     val visibleState = remember {
         MutableTransitionState(!animateEnter).apply { if (animateEnter) targetState = true }
     }
-    SideEffect { if (animateExit) visibleState.targetState = false }
 
-    // 退场动画跑完（已隐藏且动画空闲）→ 通知宿主移出渲染列表。动画时长即生命周期，无定时器。
-    LaunchedEffect(visibleState.currentState, visibleState.isIdle) {
-        if (visibleState.isIdle && !visibleState.currentState) onExited()
-    }
-
-    // 退场规格：手势弹出的页**只补剩余距离**（从冻结位移滑到恰好出屏），时长 = 剩余距离 / 松手速度
-    // （钳制 150..320ms），缓动用快出慢停的 LinearOutSlowIn —— FastOutSlowIn 起始斜率为 0，
-    //   松手瞬间页面急减速再缓滑，就是"顿一下"的来源。非手势退出（按钮关闭）没有动量，
-    //   保持原 320ms FastOutSlowIn。spec 只在退场开始的那个组合算一次（之后入参不再变化）。
-    // 退场起点位移（px）：冻结比例 × 屏宽。只在退场开始的那个组合算一次。
-    val exitTranslationPx = exitTranslationFraction * screenWidthPx
-    val exitSpec: FiniteAnimationSpec<IntOffset> =
-        remember(animateExit, exitTranslationPx, exitVelocityPxPerS) {
-            if (animateExit && exitVelocityPxPerS > 0f && exitTranslationPx < screenWidthPx) {
-                tween(
-                    exitDurationMs(screenWidthPx - exitTranslationPx, exitVelocityPxPerS, EXIT_SLIDE_MS),
-                    easing = LinearOutSlowInEasing
-                )
-            } else {
-                tween(EXIT_SLIDE_MS, easing = FastOutSlowInEasing)
-            }
+    // 退场：用独立进度 0→1 驱动「冻结的跟手位置 → 完全退出」，曲线 / 时长上限按设置选择；
+    // 非手势关闭（按钮 / 返回键）没有动量，缓动保持 FastOutSlowIn。
+    // 松手瞬间立即起播（LaunchedEffect 在 animateExit 翻 true 的组合后马上启动），
+    // 不再依赖 AnimatedVisibility 的退场插槽，四种设计（含卷帘裁切）共用同一条时间轴。
+    val exitAnim = remember { Animatable(0f) }
+    var exiting by remember { mutableStateOf(false) }
+    LaunchedEffect(animateExit, backMotionCurve, backMotionDuration) {
+        if (!animateExit) return@LaunchedEffect
+        exiting = true
+        val remainingPx = (1f - exitTranslationFraction).coerceAtLeast(0f) * screenWidthPx
+        val spec: FiniteAnimationSpec<Float> = if (exitVelocityPxPerS > 0f && exitTranslationFraction < 1f) {
+            tween(
+                backExitDurationMs(remainingPx, exitVelocityPxPerS, backMotionDuration),
+                easing = backMotionCurve.easing()
+            )
+        } else {
+            tween(backMotionDuration.ms, easing = FastOutSlowInEasing)
         }
+        try {
+            exitAnim.animateTo(1f, spec)
+        } finally {
+            exiting = false
+        }
+        // 退场动画跑完 → 通知宿主移出渲染列表。动画时长即生命周期，无定时器。
+        onExited()
+    }
 
     // 让位进度：0 = 完全露出（原位/原亮度），1 = 被上层完全盖住。
     // 用 Animatable + snapshotFlow —— 目标值唯一决定终态、协程常驻（不随重组被取消），不可能停在半路；
@@ -452,7 +515,7 @@ private fun OverlayPage(
                 } else {
                     coverAnim.animateTo(
                         targetValue = if (isCovered) 1f else 0f,
-                        animationSpec = tween(COVER_MOTION_MS, easing = FastOutSlowInEasing)
+                        animationSpec = tween(backMotionDuration.ms, easing = FastOutSlowInEasing)
                     )
                 }
             }
@@ -464,33 +527,55 @@ private fun OverlayPage(
     //   才让本层重组；直接把动画值当布尔用等于让让位动画的**每一帧**都重组整页
     //   （作者页头部+吸顶栏、播放页顶底栏全部重跑）。
     val translationFractionNow = rememberUpdatedState(gestureTranslationFraction)
+    // 有效进度 = 冻结 / 跟手进度 → 退场动画继续推到 1（e = exitAnim）。
+    val pageProgressNow: () -> Float = {
+        val base = translationFractionNow.value()
+        val e = exitAnim.value
+        if (e > 0f) (base + (1f - base) * e).coerceIn(0f, 1f) else base
+    }
     val exposedShape by remember {
         derivedStateOf {
             !visibleState.isIdle ||
-                translationFractionNow.value() != 0f ||
+                exiting ||
+                pageProgressNow() != 0f ||
                 (gestureCoverNow.value() ?: coverAnim.value) > 0f
         }
     }
-    val shape = rememberAdaptivePageShape(exposed = exposedShape)
+    val pageShape = rememberAdaptivePageShape(exposed = exposedShape)
 
     AnimatedVisibility(
         visibleState = visibleState,
         modifier = Modifier.fillMaxSize(),
-        // 进入与退场都**只滑不淡** —— 淡入会让页面在前 200ms 半透明，
-        //   透出底下被让位左移的底页（右边那条边）与黑垫。
+        // 进入只滑不淡（退场由上面的独立进度时间轴驱动，四种设计各自换算位移 / 缩放 / 裁切）。
         enter = slideInHorizontally(tween(ENTER_SLIDE_MS)) { it },
-        // 退场目标 = 剩余距离（fullWidth − 冻结位移）：非手势退出位移为 0，目标 = 全宽，与旧行为一致。
-        exit = slideOutHorizontally(exitSpec) { it - exitTranslationPx.roundToInt() }
+        exit = ExitTransition.None
     ) {
         Surface(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    // 跟手位移与让位位移都在**绘制相位**读（lambda / Animatable）：不触发重组/重排，只重绘。
-                    translationX = translationFractionNow.value() * screenWidthPx -
-                        (gestureCoverNow.value() ?: coverAnim.value) * coverShiftPx
+                    // 跟手 / 退场位移、缩放、裁切与让位位移都在**绘制相位**读（lambda / Animatable）：
+                    // 不触发重组/重排，只重绘。
+                    val p = pageProgressNow().coerceIn(0f, 1f)
+                    val state = backPageState(backMotionStyle, p)
+                    val cover = gestureCoverNow.value() ?: coverAnim.value
+                    translationX = state.translationFraction * screenWidthPx - cover * styleCoverShiftPx
+                    scaleX = state.scale
+                    scaleY = state.scale
+                    val cornerPx = state.cornerRadiusDp * motionDensity.density
+                    when {
+                        state.clipLeftFraction > 0.0005f && p > 0.0005f -> {
+                            shape = backCurtainClipShape(state.clipLeftFraction)
+                            clip = true
+                        }
+                        cornerPx > 0.5f && p > 0.0005f -> {
+                            shape = RoundedCornerShape(cornerPx)
+                            clip = true
+                        }
+                        else -> clip = false
+                    }
                 },
-            shape = shape,
+            shape = pageShape,
             color = MaterialTheme.colorScheme.background
         ) {
             Box(
@@ -504,7 +589,7 @@ private fun OverlayPage(
                         // 跟手期间读实时值，其余读让位动画值 —— 都在绘制相位。
                         val cover = gestureCoverNow.value() ?: coverAnim.value
                         if (cover > 0.01f) {
-                            drawRect(color = Color.Black, alpha = COVER_DIM_ALPHA * cover)
+                            drawRect(color = Color.Black, alpha = styleCoverDimAlpha * cover)
                         }
                     }
             ) {

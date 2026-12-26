@@ -98,6 +98,23 @@ class BackVelocityTrackerTest {
         assertEquals(4f, t.velocity(), 0.05f)
     }
 
+    @Test
+    fun `停顿后松手不再使用陈旧速度`() {
+        val t = BackVelocityTracker()
+        t.onEvent(0f, 0)
+        t.onEvent(0.04f, 10 * ms)
+        // 刚松手：新鲜速度有效。
+        assertEquals(4f, t.velocityAt(15 * ms), 0.05f)
+        // 停住 200ms 后才松手：残速视为 0（不再把页面甩出去）。
+        assertEquals(0f, t.velocityAt(210 * ms), 1e-6f)
+    }
+
+    @Test
+    fun `没有事件时松手速度为零`() {
+        val t = BackVelocityTracker()
+        assertEquals(0f, t.velocityAt(100 * ms), 1e-6f)
+    }
+
     /* ---------- exitDurationMs ---------- */
 
     @Test

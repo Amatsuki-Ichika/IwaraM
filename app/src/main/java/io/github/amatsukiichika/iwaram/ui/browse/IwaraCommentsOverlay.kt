@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,10 +29,10 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -127,29 +129,45 @@ fun CommentsPanel(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(state.items, key = { it.id ?: it.hashCode().toString() }) { comment ->
-                CommentItem(
-                    comment = comment,
-                    isMine = comment.user?.id != null && comment.user?.id == session.userId,
-                    onProfile = { comment.user?.let { u -> actions.openAccountProfile(u) } },
-                    onReply = { cvm.setReplyTo(type, targetId, comment) },
-                    onDelete = {
-                        comment.id?.let { cid ->
-                            cvm.deleteComment(type, targetId, cid, scope = pageScope) { err -> actionError = err }
-                        }
-                    },
-                    onLoadReplies = { onDone ->
-                        cvm.loadReplies(comment, type, targetId, scope = pageScope) { replies, err ->
-                            actionError = err
-                            onDone(replies)
+            if (state.items.isEmpty() && state.loading && state.error == null) {
+                // 首屏骨架：12 行同构评论占位（与真实评论列表同为 10dp 行距，替换时不跳位）。
+                item(key = "__sk_comments__") {
+                    SkeletonShimmerHost(Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            repeat(12) { SkeletonCommentRow() }
                         }
                     }
-                )
+                }
+            } else {
+                itemsIndexed(state.items, key = { _, comment -> comment.id ?: comment.hashCode().toString() }) { index, comment ->
+                    SkeletonRevealItem(key = "comment:${comment.id ?: comment.hashCode()}", row = index) {
+                        CommentItem(
+                            comment = comment,
+                            isMine = comment.user?.id != null && comment.user?.id == session.userId,
+                            onProfile = { comment.user?.let { u -> actions.openAccountProfile(u) } },
+                            onReply = { cvm.setReplyTo(type, targetId, comment) },
+                            onDelete = {
+                                comment.id?.let { cid ->
+                                    cvm.deleteComment(type, targetId, cid, scope = pageScope) { err -> actionError = err }
+                                }
+                            },
+                            onLoadReplies = { onDone ->
+                                cvm.loadReplies(comment, type, targetId, scope = pageScope) { replies, err ->
+                                    actionError = err
+                                    onDone(replies)
+                                }
+                            }
+                        )
+                    }
+                }
             }
-            if (state.loading) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            if (state.loading && state.items.isNotEmpty()) {
+                // 翻页占位：底部追加 3 行同构评论骨架（与真实行同为 10dp 行距，代替转圈）。
+                item(key = "__sk_comments_footer__") {
+                    SkeletonShimmerHost(Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            repeat(3) { SkeletonCommentRow() }
+                        }
                     }
                 }
             }
@@ -270,12 +288,7 @@ fun CommentsPanel(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (canSend) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .clickable(enabled = canSend) {
+                    .pressClickable(enabled = canSend) {
                         val text = input.text
                         input = TextFieldValue("")
                         cvm.sendComment(type, targetId, text, scope = pageScope) { err ->
@@ -284,7 +297,12 @@ fun CommentsPanel(
                                 input = TextFieldValue(text) // 发送失败，恢复输入
                             }
                         }
-                    },
+                    }
+                    .clip(CircleShape)
+                    .background(
+                        if (canSend) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (state.sending) {
@@ -321,7 +339,7 @@ private fun CommentItem(
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(onClick = onProfile)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.pressClickable(onClick = onProfile)) {
                 Avatar(comment.user, 28)
                 Spacer(Modifier.size(8.dp))
                 Column(Modifier.weight(1f)) {
@@ -351,7 +369,7 @@ private fun CommentItem(
                     tr("回复", "Reply"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable(onClick = onReply)
+                    modifier = Modifier.pressClickable(onClick = onReply)
                 )
                 val n = comment.numReplies ?: 0
                 if (n > 0) {
@@ -359,7 +377,7 @@ private fun CommentItem(
                         if (replies == null) tr("查看 $n 条回复", "View $n " + trCount(n, "条回复", "reply", "replies")) else tr("收起回复", "Hide replies"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable {
+                        modifier = Modifier.pressClickable {
                             if (replies != null) {
                                 replies = null
                             } else {

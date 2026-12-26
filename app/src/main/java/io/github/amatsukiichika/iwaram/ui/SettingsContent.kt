@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,9 +26,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import io.github.amatsukiichika.iwaram.ui.components.PressSwitch as Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -133,8 +134,7 @@ internal fun GeneralContent(
     showR18Tag: Boolean,
     hideUnmatched: Boolean,
     language: LanguageMode,
-    onLanguageChange: (LanguageMode) -> Unit,
-    onInfo: (String, String) -> Unit
+    onLanguageChange: (LanguageMode) -> Unit
 ) {
     SettingsSection(tr("语言", "Language")) {
         AppEntryCard(title = tr("界面语言", "Interface language")) {
@@ -166,20 +166,16 @@ internal fun GeneralContent(
         ContentRatingContent(
             vm = vm,
             defaultR18 = defaultR18,
-            showR18Tag = showR18Tag,
-            onInfo = onInfo
+            showR18Tag = showR18Tag
         )
     }
     // 截图保护：状态归 IwaraRepository 的 StateFlow（与「下载自动继续」同一范式），UI 不直接读 prefs。
     val repo = LocalAppRepository.current
     val screenshotProtection by repo.screenshotProtection.collectAsStateWithLifecycle()
     SettingsSection(tr("隐私", "Privacy")) {
+        // 生效范围直接写进标题（自解释），不再用副标题解释一遍。
         AppEntryCard(
-            title = tr("截图保护", "Protect screenshots"),
-            subtitle = tr(
-                "截屏、录屏与最近任务预览显示为黑屏",
-                "Screenshots, recordings and the recent-apps preview are blank"
-            ),
+            title = tr("截图保护（截屏 / 录屏 / 最近任务显示黑屏）", "Protect screenshots (blank captures and recents)"),
             trailing = { Switch(checked = screenshotProtection, onCheckedChange = repo::setScreenshotProtection) }
         )
     }
@@ -215,6 +211,7 @@ private fun AppearanceContent(
                 Box(
                     modifier = Modifier
                         .size(32.dp)
+                        .pressClickable { vm.setThemeColor(opt.value) }
                         .clip(CircleShape)
                         .background(if (darkTheme) opt.dark else opt.light)
                         .then(
@@ -224,7 +221,6 @@ private fun AppearanceContent(
                                 shape = CircleShape
                             ) else Modifier
                         )
-                        .clickable { vm.setThemeColor(opt.value) }
                         .semantics { contentDescription = colorName },
                     contentAlignment = Alignment.Center
                 ) {
@@ -264,18 +260,11 @@ private fun AppearanceContent(
 private fun ContentRatingContent(
     vm: VideoViewModel,
     defaultR18: Boolean,
-    showR18Tag: Boolean,
-    onInfo: (String, String) -> Unit
+    showR18Tag: Boolean
 ) {
+    // 开关的附带效果直接写进标题（自解释），不再挂 ⓘ 长说明弹窗。
     AppEntryCard(
-        title = tr("默认 R18", "Default R18"),
-        // 开关的唯一效果就是"只显示 R18"，副标题原是标题的同义复述 → 删；
-        // info 只留开关之外的行为变化（隐藏筛选/恢复手动筛选）。
-        info = tr(
-            "只显示 R18 内容，并隐藏分级筛选。",
-            "Only R18 content is shown and the rating filter is hidden."
-        ),
-        onInfo = onInfo,
+        title = tr("默认 R18（只显示 R18 并隐藏分级筛选）", "Default R18 (R18 only, hide rating filter)"),
         trailing = { Switch(checked = defaultR18, onCheckedChange = vm::setDefaultR18) }
     )
     AppEntryCard(
@@ -293,9 +282,7 @@ internal fun PlaybackContent(
     downloadQualityPref: String,
     srEnabled: Boolean,
     srModel: String,
-    debugDetails: Boolean,
-    onInfo: (String, String) -> Unit,
-    onShowModels: () -> Unit
+    debugDetails: Boolean
 ) {
     SettingsSection(tr("默认", "Defaults")) {
         SettingsChoice(
@@ -307,11 +294,7 @@ internal fun PlaybackContent(
         // 全屏（横屏）控制条左右内缩：适配圆角屏 / 挖孔屏 / 不同系统手势边距。
         val sideInsetDp by vm.playerSideInsetFlow.collectAsStateWithLifecycle()
         BarTuningCard(
-            title = tr("横屏控制条边距", "Landscape control margins"),
-            subtitle = tr(
-                "横屏全屏时按钮与屏幕左右边缘的距离；竖屏固定 16dp。圆角或挖孔屏可调大。",
-                "Distance between the controls and the screen edges in landscape fullscreen; portrait stays at 16dp. Increase it on curved or cut-out screens."
-            ),
+            title = tr("横屏控制条边距（竖屏固定 16dp）", "Landscape control margins (portrait fixed at 16dp)"),
             value = sideInsetDp / PLAYER_SIDE_INSET_MAX_DP,
             onValueChange = { vm.setPlayerSideInset(it * PLAYER_SIDE_INSET_MAX_DP) },
             display = { "${(it * PLAYER_SIDE_INSET_MAX_DP).roundToInt()} dp" }
@@ -335,9 +318,7 @@ internal fun PlaybackContent(
             vm = vm,
             srEnabled = srEnabled,
             srModel = srModel,
-            debugDetails = debugDetails,
-            onInfo = onInfo,
-            onShowModels = onShowModels
+            debugDetails = debugDetails
         )
     }
 }
@@ -347,25 +328,16 @@ private fun SuperResContent(
     vm: VideoViewModel,
     srEnabled: Boolean,
     srModel: String,
-    debugDetails: Boolean,
-    onInfo: (String, String) -> Unit,
-    onShowModels: () -> Unit
+    debugDetails: Boolean
 ) {
+    // 标题写出作用场景，不再挂 ⓘ 说明弹窗。
     AppEntryCard(
-        title = tr("默认启用超分", "Enable super resolution by default"),
-        info = tr(
-            "播放页打开时的默认状态；播放中可随时在超分菜单临时切换，不影响此默认值。",
-            "Initial state when the player opens; you can switch it at any time in the super resolution menu without changing this default."
-        ),
-        onInfo = onInfo,
+        title = tr("打开播放页时默认启用超分", "Enable super resolution when a player opens"),
         trailing = { Switch(checked = srEnabled, onCheckedChange = vm::setSrEnabled) }
     )
-    // 把每个方案的适用场景收进弹窗，菜单/chip 上只放模型名。
-    //   ⓘ 是弹窗唯一入口，info 保留作引导；"按模型名选择"与 chip 自明 → 删。
+    // 方案名本身就是选项（Anime4K 修复 S / 降噪 · 轻度 …），不再另弹长段适用场景说明。
     SettingsChoice(
         title = tr("超分方案", "Super resolution model"),
-        info = tr("查看各方案的适用场景", "See when each model works best"),
-        onInfo = { _, _ -> onShowModels() },
         options = SuperRes.modelsFor(debugDetails).map { SuperRes.label(it) to it },
         selected = srModel,
         onSelect = vm::setSrModel
@@ -453,7 +425,6 @@ internal fun DeveloperContent(
         title = tr("运行状态 / 日志", "Status / logs"),
         onClick = onOpenDiagnostics
     )
-
 }
 
 
@@ -462,15 +433,11 @@ internal fun DeveloperContent(
 @Composable
 private fun BarTuningCard(
     title: String,
-    subtitle: String? = null,
     value: Float,
     onValueChange: (Float) -> Unit,
     display: (Float) -> String = { "${(it * 100).roundToInt()}%" }
 ) {
-    AppEntryCard(
-        title = title,
-        subtitle = subtitle
-    ) {
+    AppEntryCard(title = title) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AppSlider(
                 value = value,
@@ -509,12 +476,10 @@ private fun <T> SettingsChoice(
     options: List<Pair<String, T>>,
     selected: T,
     onSelect: (T) -> Unit,
-    subtitle: String? = null,
-    info: String? = null,
-    onInfo: (String, String) -> Unit = { _, _ -> }
+    subtitle: String? = null
 ) {
     if (useSegmentedOptions(options.size)) {
-        AppEntryCard(title = title, subtitle = subtitle, info = info, onInfo = onInfo) {
+        AppEntryCard(title = title, subtitle = subtitle) {
             PillSelector(
                 segments = options.map { PillSegment(it.second, it.first) },
                 selected = selected,
@@ -528,8 +493,6 @@ private fun <T> SettingsChoice(
         SettingsDropdown(
             title = title,
             subtitle = subtitle,
-            info = info,
-            onInfo = onInfo,
             options = options,
             selected = selected,
             onSelect = onSelect
@@ -548,8 +511,6 @@ internal fun useSegmentedOptions(count: Int): Boolean = count in 2..4
 private fun <T> SettingsDropdown(
     title: String,
     subtitle: String?,
-    info: String?,
-    onInfo: (String, String) -> Unit,
     options: List<Pair<String, T>>,
     selected: T,
     onSelect: (T) -> Unit
@@ -557,7 +518,6 @@ private fun <T> SettingsDropdown(
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(IntRect.Zero) }
     var triggerVisible by remember { mutableStateOf(true) }
-    val noRipple = remember { MutableInteractionSource() }
     val currentLabel = options.firstOrNull { it.second == selected }?.first ?: selected.toString()
     val triggerBody: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -581,8 +541,6 @@ private fun <T> SettingsDropdown(
     AppEntryCard(
         title = title,
         subtitle = subtitle,
-        info = info,
-        onInfo = onInfo,
         trailing = {
             Box(
                 Modifier
@@ -592,10 +550,7 @@ private fun <T> SettingsDropdown(
                         val y = position.y.roundToInt()
                         anchor = IntRect(x, y, x + coords.size.width, y + coords.size.height)
                     }
-                    .clickable(
-                        interactionSource = noRipple,
-                        indication = null
-                    ) { expanded = true }
+                    .pressClickable { expanded = true }
                     .alpha(if (triggerVisible) 1f else 0f)
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {

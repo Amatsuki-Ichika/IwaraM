@@ -34,14 +34,16 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import io.github.amatsukiichika.iwaram.ui.components.PressFilterChip as FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
+import io.github.amatsukiichika.iwaram.ui.components.PressInputChip as InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +52,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.browse.CompactSearchSlot
 import io.github.amatsukiichika.iwaram.ui.browse.SearchResultChip
@@ -68,7 +71,8 @@ import io.github.amatsukiichika.iwaram.ui.browse.accentInputChipColors
 import io.github.amatsukiichika.iwaram.ui.browse.GRID_CARD_GAP
 import io.github.amatsukiichika.iwaram.ui.components.animateScrollToTop
 import io.github.amatsukiichika.iwaram.ui.components.PillSegment
-import io.github.amatsukiichika.iwaram.ui.components.horizontalSlideSpec
+import io.github.amatsukiichika.iwaram.ui.components.PageSurface
+import io.github.amatsukiichika.iwaram.ui.components.pageSwitchSpec
 import io.github.amatsukiichika.iwaram.ui.components.PillSelector
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -98,6 +102,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.amatsukiichika.iwaram.data.VideoEntity
 import io.github.amatsukiichika.iwaram.data.linkIwaraId
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -109,7 +116,7 @@ import kotlinx.coroutines.launch
  * 一个 tick 只重组这一小块。
  */
 @Composable
-private fun ImportProgressBar(vm: VideoViewModel) {
+internal fun ImportProgressBar(vm: VideoViewModel) {
     val progress by vm.scanProgress.collectAsStateWithLifecycle()
     AnimatedVisibility(visible = progress.running) {
         Column {
@@ -128,6 +135,24 @@ private fun ImportProgressBar(vm: VideoViewModel) {
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
             )
         }
+    }
+}
+
+/**
+ * 本地页当前视图滚回顶部：回顶按钮与「排序切换后自动回顶」共用同一个入口，
+ * 动画统一走 [animateScrollToTop]（交给列表自带的 `animateScrollToItem(0)`，
+ * 远距离时由它自己边动画边按步长跳过条目，速度连续、无预跳）。
+ */
+private suspend fun scrollLibraryListToTop(
+    mode: LibraryMode,
+    gridState: LazyGridState,
+    authorState: LazyListState,
+    tagState: LazyListState
+) {
+    when (mode) {
+        LibraryMode.VIDEO -> gridState.animateScrollToTop()
+        LibraryMode.AUTHOR -> authorState.animateScrollToTop()
+        LibraryMode.TAG -> tagState.animateScrollToTop()
     }
 }
 
@@ -164,7 +189,7 @@ fun LibraryScreen(
      */
     bottomPadding: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f),
     /**
-     * 顶栏占位高度：由 MainActivity 的静态材质条实测后下发（内容体见本文件底部的 [LibraryTopBar]）。
+     * 顶栏占位高度：由 MainActivity 的静态材质条实测后下发（内容体见 MainTopBar.kt 的 [MainTopBar]）。
      *
      * 悬浮顶栏（药丸栏 + 搜索行）已移到主 tab 的 `AnimatedContent` 之外：材质盒满宽，
      * 若仍随 tab 横滑，切页时它的左/右边界会扫入屏幕内，表现为顶栏边缘一条竖线划入。
@@ -224,14 +249,12 @@ fun LibraryScreen(
         // 页面条的实测高度不再由本页测量：悬浮顶栏已移入 MainActivity 那条静态材质条
         //   （见 [LibraryScreen] 的 topPadding 参数说明），高度由它实测后下发。
 
-        // 四个视图的滚动状态**提升到页面级** —— 因为"回顶按钮"必须待在**录制子树之外**。
+        // 三个视图的滚动状态**提升到页面级** —— 因为"回顶按钮"必须待在**录制子树之外**。
         //   录制层包住整个内容区（`glassScrollBackdropSource` 在下面那层 Box 上），按钮若留在各模式内部
         //   就落在录制子树里了 ⇒ 违反库的"消费点不得位于源的录制子树内"（自采样 SIGSEGV）。
         //   副作用（正向）：切模式时滚动位置不再重建。
         val allState = rememberLazyGridState()
-        val folderState = rememberLazyListState()
         val authorState = rememberLazyListState()
-        val timeState = rememberLazyListState()
         // 标签云也有自己的 LazyColumn：状态提升到这里，滚动门才能看到它（见下面的 scrolling）。
         val tagState = rememberLazyListState()
         val pageScope = rememberCoroutineScope()
@@ -241,14 +264,71 @@ fun LibraryScreen(
         // 同一个判据喂两处：本页顶栏那条冻结门 + 宿主的整屏录制门（MainActivity）。
         val scrolling: () -> Boolean = {
             scrollbarDragging || when (state.mode) {
-                LibraryMode.ALL -> allState.isScrollInProgress
-                LibraryMode.FOLDER -> folderState.isScrollInProgress
+                LibraryMode.VIDEO -> allState.isScrollInProgress
                 LibraryMode.AUTHOR -> authorState.isScrollInProgress
-                LibraryMode.TIME -> timeState.isScrollInProgress
                 LibraryMode.TAG -> tagState.isScrollInProgress
             }
         }
         ReportMainContentScrollActivity(scrolling)
+
+        // 排序切换（点击同一帧开始）：视频视图走「逐卡上翻」：可见卡片上翻退场 → 跳到顶部并按新顺序
+        //   重排 → 顶端卡片下翻入场；作者 / 标签视图直接提交并用回顶同款滚动动画回到顶部。
+        //   排序菜单自己的收起弹簧并行进行，两者互不等待。
+        //   视频视图的顺序重算在翻转开始时就发起（与退场动画并行），退场结束立刻换入新顺序，
+        //   中间不再等后台重算而出现空白闪屏；退场期间列表冻结为点击时的旧列表，既保住上翻对象，
+        //   也避免 LazyGrid 先按旧首项 key 锚到新下标再跳回。
+        val sortFlip = remember { SortFlipController() }
+        var sortFrozenVideos by remember { mutableStateOf<List<VideoEntity>?>(null) }
+        LaunchedEffect(vm) {
+            vm.sortRequested.collectLatest {
+                val mode = vm.uiState.value.mode
+                if (mode != LibraryMode.VIDEO) {
+                    vm.commitSort()
+                    pageScope.launch { scrollLibraryListToTop(mode, allState, authorState, tagState) }
+                    return@collectLatest
+                }
+                val videosBefore = vm.uiState.value.videos
+                val visibleKeys = allState.layoutInfo.visibleItemsInfo
+                    .sortedBy { it.index }
+                    .mapNotNull { info -> videosBefore.getOrNull(info.index)?.localUri }
+                try {
+                    if (visibleKeys.isEmpty()) {
+                        // 空视口没有可翻转的卡片：直接重排，等重算落定后请求回顶。
+                        val tickBefore = vm.recomputeTick.value
+                        vm.commitSort()
+                        vm.recomputeTick.first { it > tickBefore }
+                        allState.requestScrollToItem(0)
+                    } else {
+                        sortFrozenVideos = videosBefore
+                        sortFlip.startOut(visibleKeys)
+                        // 与退场动画并行：后台立刻按新排序重算（通常远早于退场结束）。
+                        val tickBefore = vm.recomputeTick.value
+                        vm.commitSort()
+                        val outMs = SORT_FLIP_OUT_MS +
+                            SORT_FLIP_STAGGER_MS * visibleKeys.lastIndex.coerceAtLeast(0) + 20L
+                        delay(outMs)
+                        // 等新顺序落进 UiState（旧列表一直冻结显示）；等的是重算完成计数而不是列表实例，
+                        // 重排结果与原列表恰好相等时也不会卡住。
+                        vm.recomputeTick.first { it > tickBefore }
+                        // 同一帧内换入新列表并请求回到 index 0。requestScrollToItem 会清掉
+                        // lastKnownFirstItemKey —— 否则数据变更时 LazyGrid 按旧首项 key 把滚动位置
+                        // 锚到它在新顺序里的下标，表现就是「本来在顶部、切完跑到下面去」。
+                        sortFrozenVideos = null
+                        allState.requestScrollToItem(0)
+                        sortFlip.startIn()
+                        delay(
+                            SORT_FLIP_IN_MS.toLong() +
+                                SORT_FLIP_STAGGER_MS * (SORT_FLIP_IN_COUNT - 1) + 30L
+                        )
+                        sortFlip.finish()
+                    }
+                } finally {
+                    // 被下一次点击取消（collectLatest）时复位，卡片不能停在隐藏态。
+                    sortFrozenVideos = null
+                    sortFlip.finish()
+                }
+            }
+        }
 
         Box(
             Modifier
@@ -261,11 +341,14 @@ fun LibraryScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds(),
-                transitionSpec = horizontalSlideSpec { target, initial -> if (target.ordinal >= initial.ordinal) 1 else -1 },
+                transitionSpec = pageSwitchSpec(
+                    androidx.compose.ui.platform.LocalDensity.current
+                ) { target, initial -> if (target.ordinal >= initial.ordinal) 1 else -1 },
                 label = "modeContent"
             ) { mode ->
+                PageSurface() {
                 when (mode) {
-                    LibraryMode.ALL -> {
+                    LibraryMode.VIDEO -> {
                         // 分段标记由 VideoViewModel 在后台线程随 UiState 算好。
                         val markers = state.videoMarkers
                         Box(Modifier.fillMaxSize()) {
@@ -277,7 +360,8 @@ fun LibraryScreen(
                             //   骨架高度与真实卡片逐像素一致，松手立刻恢复，排布不跳。
                             CompositionLocalProvider(LocalScrubbingCards provides scrollbarDragging) {
                                 VideoGrid(
-                                    videos = state.videos,
+                                    // 排序过渡期间冻结为旧列表，等交接那一帧再切到新顺序。
+                                    videos = sortFrozenVideos ?: state.videos,
                                     showTags = state.showTags,
                                     showR18Tag = state.showR18Tag,
                                     onOpenVideo = onOpenVideo,
@@ -293,7 +377,8 @@ fun LibraryScreen(
                                     state = allState,
                                     bottomPadding = bottomPadding,
                                     // 顶栏是覆盖层，首行需为其让出高度。
-                                    topPadding = topPadding
+                                    topPadding = topPadding,
+                                    sortFlip = sortFlip
                                 )
                             }
                             // 换在线同款连续滚动条（拖动实时滚）+ 居中分节气泡；
@@ -307,31 +392,13 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    LibraryMode.FOLDER -> {
-                        val listState = folderState
-                        val firstVisible by remember { derivedStateOf { listState.firstVisibleItemIndex } }
-                        // 分段标记由 VideoViewModel 在后台线程随 UiState 算好。
-                        val markers = state.folderMarkers
-                        Box(Modifier.fillMaxSize()) {
-                            // 背景源已提升到页面级（见「全部」视图的说明）。
-                            FolderList(state.folders, vm::selectFolder, listState, bottomPadding, topPadding)
-                            FastScrollbar(
-                                markers = markers,
-                                currentIndex = { firstVisible },
-                                onScrollToIndex = { idx -> pageScope.launch { listState.scrollToItem(idx) } },
-                                // 顶部让出悬浮顶栏，右缘留 2dp（与连续滚动条对齐）。
-                                modifier = Modifier.fillMaxSize().padding(top = topPadding, end = 2.dp),
-                                onDraggingChange = { scrollbarDragging = it }
-                            )
-                        }
-                    }
                     LibraryMode.AUTHOR -> {
                         val listState = authorState
                         val firstVisible by remember { derivedStateOf { listState.firstVisibleItemIndex } }
                         // 分段标记由 VideoViewModel 在后台线程随 UiState 算好。
                         val markers = state.authorMarkers
                         Box(Modifier.fillMaxSize()) {
-                            // 背景源已提升到页面级（见「全部」视图的说明）。
+                            // 背景源已提升到页面级（见「视频」视图的说明）。
                             AuthorList(state.authors, { bucket -> onOpenAuthor(bucket.id, bucket.name) }, listState, bottomPadding, topPadding)
                             FastScrollbar(
                                 markers = markers,
@@ -343,23 +410,8 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    LibraryMode.TIME -> {
-                        val listState = timeState
-                        // 分段标记由 VideoViewModel 在后台线程随 UiState 算好。
-                        val markers = state.timeMarkers
-                        Box(Modifier.fillMaxSize()) {
-                            // 背景源已提升到页面级（见「全部」视图的说明）。
-                            TimeList(state.timeBuckets, vm::selectTime, listState, bottomPadding, topPadding)
-                            // 连续滚动条 + 居中分节气泡（月份），同「全部」视图；轨道顶部让出悬浮顶栏。
-                            FastScrollbarBasicWithBubble(
-                                listState,
-                                markers,
-                                Modifier.fillMaxSize().padding(top = topPadding),
-                                onDraggingChange = { scrollbarDragging = it }
-                            )
-                        }
-                    }
                     LibraryMode.TAG -> TagCloud(state.tags, state.selectedTags, vm::selectTag, bottomPadding, topPadding, state = tagState)
+                }
                 }
             }
         }
@@ -369,10 +421,8 @@ fun LibraryScreen(
         val showTop by remember {
             derivedStateOf {
                 when (state.mode) {
-                    LibraryMode.ALL -> allState.firstVisibleItemIndex > 0 || allState.firstVisibleItemScrollOffset > 0
-                    LibraryMode.FOLDER -> folderState.firstVisibleItemIndex > 0 || folderState.firstVisibleItemScrollOffset > 0
+                    LibraryMode.VIDEO -> allState.firstVisibleItemIndex > 0 || allState.firstVisibleItemScrollOffset > 0
                     LibraryMode.AUTHOR -> authorState.firstVisibleItemIndex > 0 || authorState.firstVisibleItemScrollOffset > 0
-                    LibraryMode.TIME -> timeState.firstVisibleItemIndex > 0 || timeState.firstVisibleItemScrollOffset > 0
                     LibraryMode.TAG -> false
                 }
             }
@@ -380,15 +430,8 @@ fun LibraryScreen(
         ScrollToTopButton(
             visible = showTop,
             onClick = {
-                pageScope.launch {
-                    when (state.mode) {
-                        LibraryMode.ALL -> allState.animateScrollToTop()
-                        LibraryMode.FOLDER -> folderState.animateScrollToTop()
-                        LibraryMode.AUTHOR -> authorState.animateScrollToTop()
-                        LibraryMode.TIME -> timeState.animateScrollToTop()
-                        LibraryMode.TAG -> Unit
-                    }
-                }
+                val mode = state.mode
+                pageScope.launch { scrollLibraryListToTop(mode, allState, authorState, tagState) }
             },
             endPadding = 26.dp,
             bottomPadding = bottomPadding,
@@ -396,297 +439,17 @@ fun LibraryScreen(
         )
 
         // 本页不再自己绘制顶栏：材质与内容都由 MainActivity 那条静态材质条绘制
-        //   （内容体见本文件底部的 [LibraryTopBar]），本页只留内容区 + 回顶按钮，
+        //   （内容体见 MainTopBar.kt 的 [MainTopBar]），本页只留内容区 + 回顶按钮，
         //   顶部占位高度由 `topPadding` 参数下发（见 [LibraryScreen] 的说明）。
     }
 
 }
 
-/**
- * 本地页的悬浮顶栏内容：由 MainActivity 的静态材质条在主 tab 的 `AnimatedContent` 之外绘制。
- *
- * 材质盒满宽，若仍留在页面内随 tab 横滑，切页时它的左/右边界会扫入屏幕内（表现为顶栏边缘一条竖线）；
- * 移出后材质不横滑，且仍只绘制一次，页面内其余内容照旧随 tab 横滑。
- *
- * 本函数自带 `vm.uiState` 订阅（与 [LibraryScreen] 各收一份，互不干扰）。
- * 高度由调用方实测（`onSizeChanged`）并回灌给各视图的 `contentPadding(top)`。
- */
+/** 排序字段在当前页面的显示名：播放量（视频页）/ 视频数（作者 / 标签页）。 */
 @Composable
-fun LibraryTopBar(
-    vm: VideoViewModel,
-    searchPhase: SearchPhase = SearchPhase.COLLAPSED,
-    onSearchEvent: (SearchFocusEvent) -> Unit = {}
-) {
-    val state by vm.uiState.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxWidth()) {
-        // 进度条自己订阅 scanProgress（进度不进 UiState），进度 tick 只重组这一小块，
-        //   不会带上整个本地库页面。
-        ImportProgressBar(vm)
-
-        // 分类标签（滑块随选中项左右滑动）
-        ModeSelector(
-            current = state.mode,
-            onSelect = vm::setMode
-        )
-
-        // 搜索 + 排序 + 分级（分级与在线页同款：全部 / 一般 / R18）
-        // 搜索输入逻辑：输入时下方自动匹配本地 tag 候选，点候选即应用为筛选 tag 并清空输入框
-        //   （与全局筛选器的标签输入同语义）。
-        // zIndex(1f)：新增的 tag chip 从上方落下，需压在搜索行下面，才表现为从搜索栏底下钻出来；
-        //   zIndex 只在同一父节点内的兄弟之间生效，这两行都在下面这个 Column 里。
-        SearchSortRow(
-            query = state.query,
-            sortMode = state.sortMode,
-            onQueryChange = vm::setQuery,
-            onSortChange = vm::previewSortMode,
-            onSortCommit = vm::commitSortMode,
-            ratingFilter = state.ratingFilter,
-            onRatingChange = vm::previewRatingFilter,
-            onRatingCommit = vm::commitRatingFilter,
-            // 「默认 R18」开启时隐藏分级筛选项（强制只看 R18）。
-            showRatingChip = !state.defaultR18,
-            allTags = state.tags.map { it.id },
-            onPickSuggestedTag = { tag ->
-                vm.selectTag(tag)
-                vm.setQuery("")
-            },
-            searchPhase = searchPhase,
-            onSearchEvent = onSearchEvent,
-            modifier = Modifier.zIndex(1f)
-        )
-
-        // 结果态自解释：键盘收起后仍能看出「现在看的是搜索结果」，点 ✕ 清词回信息流。
-        //   本地页是实时过滤，清了 query 即回到原列表，搜索框保持展开。
-        if (state.query.isNotBlank()) {
-            SearchResultChip(
-                label = tr("搜索结果：", "Results for: ") + state.query,
-                onClear = { vm.setQuery("") },
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-            )
-        }
-
-        // 当前过滤条件。
-        // TagFilterRow 本身即"空则高度 0"的容器，常驻组合才能在删掉最后一枚时把收起动画播完；
-        //   它内部的展开/收起（220/240ms，与全仓其它行显隐同一组参数）形成
-        //   "tag 出现 → 下面的视频向下移动一小段"的效果。
-        TagFilterRow(
-            tags = state.selectedTags,
-            onRemove = vm::selectTag,
-            // 本地库的 tag 是标签名字（不是在线那种 id），原样显示
-            labelOf = { it },
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-        )
-        if (state.selectedTags.isEmpty()) {
-            AnimatedContent(
-                targetState = state.activeFilter,
-                transitionSpec = {
-                    (fadeIn(tween(220)) + expandVertically(tween(240))) togetherWith
-                        (fadeOut(tween(180)) + shrinkVertically(tween(200)))
-                },
-                label = "activeFilter"
-            ) { filter ->
-                if (filter != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        InputChip(
-                            selected = true,
-                            onClick = vm::clearFilter,
-                            label = { Text(filter.label) },
-                            trailingIcon = {
-                                Icon(Icons.Filled.Close, contentDescription = tr("清除", "Clear"), Modifier.heightIn(max = 18.dp))
-                            },
-                            shape = RoundedCornerShape(50),
-                            colors = accentInputChipColors()
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModeSelector(
-    current: LibraryMode,
-    onSelect: (LibraryMode) -> Unit
-) {
-    val labels = mapOf(
-        LibraryMode.ALL to tr("全部", "All"),
-        LibraryMode.FOLDER to tr("文件夹", "Folders"),
-        LibraryMode.AUTHOR to tr("作者", "Authors"),
-        LibraryMode.TIME to tr("时间", "Time"),
-        LibraryMode.TAG to tr("标签", "Tags")
-    )
-
-    // 滑块实现统一委托给 PillSelector（全仓库唯一实现）。
-    PillSelector(
-        segments = listOf(
-            LibraryMode.ALL, LibraryMode.FOLDER, LibraryMode.AUTHOR,
-            LibraryMode.TIME, LibraryMode.TAG
-        ).map { PillSegment(it, labels.getValue(it)) },
-        selected = current,
-        onSelect = onSelect,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        cornerRadius = 16.dp,
-        rowModifier = Modifier,
-        rowArrangement = Arrangement.spacedBy(8.dp),
-        rowVerticalAlignment = Alignment.CenterVertically,
-        // 段有水平 14dp 内边距，必须传入否则文字挤在一起。
-        segmentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-    )
-}
-
-@Composable
-private fun SearchSortRow(
-    query: String,
-    sortMode: SortMode,
-    onQueryChange: (String) -> Unit,
-    onSortChange: (SortMode) -> Unit,
-    /** 菜单收回动画结束（触发按钮交接完成）后再提交列表重排；动词见 VideoViewModel。 */
-    onSortCommit: () -> Unit = {},
-    /** 本地库分级筛选当前值（all / general / ecchi）。 */
-    ratingFilter: String = "all",
-    onRatingChange: (String) -> Unit = {},
-    onRatingCommit: () -> Unit = {},
-    /** 「默认 R18」开启时隐藏分级筛选项。 */
-    showRatingChip: Boolean = true,
-    /** 本地 tag 名全集（联想候选源）。 */
-    allTags: List<String> = emptyList(),
-    /** 点候选 tag = 应用为筛选 + 清空输入（由调用方接管两件事）。 */
-    onPickSuggestedTag: (String) -> Unit = {},
-    /** 搜索框三态（由 MainActivity 提升：顶栏子树切 tab 时会重建，页面级 remember 保不住）。 */
-    searchPhase: SearchPhase = SearchPhase.COLLAPSED,
-    /** 搜索框事件出口（失焦 / 关 IME 都收敛到"展开无焦点"，本地页无提交动作）。 */
-    onSearchEvent: (SearchFocusEvent) -> Unit = {},
-    /** 调用方用 zIndex 把这一整块抬到标签行之上（见调用处注释）。 */
-    modifier: Modifier = Modifier
-) {
-    var expanded by remember { mutableStateOf(false) }
-    var sortAnchor by remember { mutableStateOf(IntRect.Zero) }
-    var triggerVisible by remember { mutableStateOf(true) }
-    // 选中排序后先只回显标签；等菜单收回换回真实按钮那一帧再提交列表重排，
-    // 避免整页重排掉帧落进收回动画，把每次收回的总时长压得忽长忽短。
-    var sortCommitPending by remember { mutableStateOf(false) }
-    // 管理器是实时过滤：没有"提交"这一步，失焦只把键盘收掉、框与词都留着。
-    val searchOpen = searchPhase != SearchPhase.COLLAPSED
-    // 候选 = 本地 tag 名对输入做不区分大小写 contains（列表在内存里，无需防抖；
-    //   在线页打接口才要 350ms 防抖）。已打全的词不再提示。
-    val suggestions = remember(query, allTags) {
-        if (query.isBlank()) {
-            emptyList()
-        } else {
-            allTags
-                .filter { it.contains(query, ignoreCase = true) && !it.equals(query, ignoreCase = true) }
-                .take(10)
-        }
-    }
-    Column(modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                // 行高钉死：chip 的显隐不改变行高（否则下方网格会上移几像素）。
-                // `vertical` 内边距 2dp（配 SEARCH_ROW_HEIGHT）：搜索槽仍是 48dp，
-                //   只把"搜索槽底边 → 材质底边"的空白收掉一半。
-                .heightIn(min = SEARCH_ROW_HEIGHT)
-                .padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // 紧凑二级搜索（与管理器 44dp 槽同款）；管理器为实时过滤，✕ = 清空并收起
-            CompactSearchSlot(
-                open = searchOpen,
-                query = query,
-                onQueryChange = onQueryChange,
-                placeholder = tr("搜索标题 / 作者 / 标签", "Search title / author / tag"),
-                onOpen = { onSearchEvent(SearchFocusEvent.TapField) },
-                onClose = {
-                    onQueryChange("")
-                    onSearchEvent(SearchFocusEvent.Clear)
-                },
-                onFocused = { onSearchEvent(SearchFocusEvent.FieldFocused) },
-                onLostFocus = { onSearchEvent(SearchFocusEvent.FieldLostFocus) },
-                onImeClosed = { onSearchEvent(SearchFocusEvent.ImeHidden) },
-                modifier = Modifier.weight(1f)
-            )
-            if (!searchOpen) {
-                val chipColors = accentChipColors()
-                Box(
-                    Modifier
-                        .onGloballyPositioned { coords ->
-                            val position = coords.positionInWindow()
-                            val x = position.x.roundToInt()
-                            val y = position.y.roundToInt()
-                            sortAnchor = IntRect(x, y, x + coords.size.width, y + coords.size.height)
-                        }
-                        .alpha(if (triggerVisible) 1f else 0f)
-                ) {
-                    FilterChip(
-                        selected = true,
-                        onClick = { expanded = true },
-                        label = { Text(sortMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-                        shape = RoundedCornerShape(50),
-                        colors = chipColors
-                    )
-                    AnchorMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false },
-                        anchor = sortAnchor,
-                        // FilterChip 的布局是 48dp 触摸区，可见胶囊只有 32dp：上下各收 8dp。
-                        visualInsetY = 8.dp,
-                        onTriggerVisibleChange = { visible ->
-                            triggerVisible = visible
-                            if (visible && sortCommitPending) {
-                                sortCommitPending = false
-                                onSortCommit()
-                            }
-                        },
-                        triggerContent = {
-                            FilterChip(
-                                selected = true,
-                                onClick = {},
-                                label = { Text(sortMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-                                shape = RoundedCornerShape(50),
-                                colors = chipColors
-                            )
-                        }
-                    ) {
-                        SortMode.entries.forEach { m ->
-                            AnchorMenuItem(
-                                text = m.label,
-                                selected = m == sortMode,
-                                onClick = {
-                                    // 只在本项真变了时预览并挂提交；重复点同项不能
-                                    // 清掉上一次尚未提交的挂起标记。
-                                    if (m != sortMode) {
-                                        onSortChange(m)
-                                        sortCommitPending = true
-                                    }
-                                    expanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-                // 分级筛选（与在线页同款 chip；「默认 R18」开启时整项隐藏）。
-                if (showRatingChip) {
-                    SelectorChip(ratingFilter, RATING_OPTIONS, onRatingChange, onRatingCommit)
-                }
-            }
-        }
-        // 展开搜索且有输入时，下方摆 tag 候选；点候选由 onPickSuggestedTag
-        //  （应用为筛选 + 清空输入）。联想行保持静态出现。
-        if (searchPhase == SearchPhase.EDITING && suggestions.isNotEmpty()) {
-            TagSuggestionRow(
-                suggestions = suggestions,
-                onPick = onPickSuggestedTag,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-            )
-        }
-    }
+internal fun sortFieldLabel(field: SortField, mode: LibraryMode): String = when (field) {
+    SortField.PUBLISH_TIME -> tr("发布时间", "Published")
+    SortField.DOWNLOAD_TIME -> tr("下载时间", "Downloaded")
+    SortField.COUNT -> if (mode == LibraryMode.VIDEO) tr("播放量", "Views") else tr("视频数", "Video count")
+    SortField.LIKES -> tr("点赞", "Likes")
 }

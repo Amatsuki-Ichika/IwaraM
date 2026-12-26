@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import io.github.amatsukiichika.iwaram.ui.components.PressSurface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -33,8 +34,13 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Schedule
+import io.github.amatsukiichika.iwaram.ui.components.PressButton as Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,7 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -102,9 +108,9 @@ import kotlinx.coroutines.withContext
 /*
  * 作者页：离线优先，顶栏固定 + 吸顶的药丸分段栏 + 跟着内容滚的作者信息。
  *
- * 作者信息是网格的**通栏首 item**，药丸栏 + 两个小按钮是**覆盖在内容视口上的吸顶块（全页唯一一份渲染）**，
- * 位移 = `max(0, 作者信息实测高 − 已滚出像素)`：下滑整页一起上走 → 触顶锁定 → 之后只有内容动；
- * 上滑位移回涨期间只有内容动 → 内容到顶才把作者信息带回来。
+ * 作者信息是网格的**通栏首 item**，药丸栏 + 来源 / 排序行是**覆盖在内容视口上的吸顶块（全页唯一一份渲染）**：
+ * 只有滚到最顶部才连同作者信息完整显示；作者信息滚出后本块锁定在顶端、下方只随内容动。
+ * 滚动条轨道顶端与视频卡片区域上边缘（吸顶块下沿）对齐，并随它上下同步移动。
  * 整页零形变：`LocalOverscrollConfiguration provides null` 关掉顶部拉伸（见内容区注释）。
  *
  * 作者标识统一用 [iwaraProfileTargetOf] 归一（[IwaraProfileTarget]）：handle 用来解析资料、
@@ -240,17 +246,19 @@ fun ProfileOverlay(
     val followingState = uid?.let { cvm.followStates[it] } ?: false
     /** 「未指定」桶：本地没匹配到 iwara，不存在在线内容（提示文案与非未匹配情况不同）。 */
     val unmatchedLocal = localAuthorKey == VideoViewModel.UNKNOWN_AUTHOR_KEY
+    /** 是否已是好友（只认好友列表里对方已通过的关系；待办与互关都不算好友）。 */
+    val isFriend = uid?.let { cvm.friendStates[it] == true } ?: false
+    /** 好友请求已发出、对方尚未通过（「待办」）。 */
+    val friendPending = uid?.let { cvm.pendingFriendStates[it] == true } ?: false
 
     /** 解析失败的"重试"计数：进 [LaunchedEffect] 的 key，点重试就重新拉一次资料。 */
     var profileRetry by remember { mutableStateOf(0) }
 
     // ---- 吸顶药丸栏 + 回顶 ----
-    // 整页只有一条可滚动链：作者信息是网格的**通栏首 item**（后面跟一块等高的占位），
-    //   药丸栏 + 两个小按钮是**覆盖在内容视口上的吸顶块，且全页只渲染这一份**：
-    //     下滑 → 整页一起上走（作者信息滚出，药丸栏跟着上移）→ 药丸栏触顶锁定 → 之后只有内容动；
-    //     上滑 → 位移回涨期间只有内容动 → 内容到顶才把作者信息带回来。
-    //   位移 = max(0, 作者信息实测高 − 已滚出像素)。高度**全部实测**，不写死数字
-    //   （简介长短不同、chip 数量随分段不同 ⇒ 钉死 chip 行高避免抖动）。
+    // 头部拆两块：作者信息是网格的**通栏首项**（后面跟等高的吸顶块占位）；药丸栏 + 排序行是
+    //   **覆盖在内容视口上的吸顶块**。只有滚到最顶才和作者信息一起完整显示；作者信息滚出后
+    //   药丸栏锁在顶端、下方只随内容动；上滑回到顶才把作者信息带回来。
+    //   位移 = max(0, 作者信息实测高 − 已滚出像素)。
     val videosGridState = rememberLazyGridState()
     val imagesGridState = rememberLazyGridState()
     val postsGridState = rememberLazyGridState()
@@ -260,32 +268,35 @@ fun ProfileOverlay(
         ProfileSegment.POSTS -> postsGridState
     }
     val scope = rememberCoroutineScope()
-    /** 作者信息（含顶部 12dp 内缩）的实测高 H；也是吸顶块的下沉行程。 */
+    /** 作者信息（含顶部 12dp 内缩）的实测高：精简顶栏切换与吸顶块下沉行程都用它。 */
     var headerHeightPx by remember { mutableIntStateOf(0) }
-    /** 吸顶块（药丸栏 + 两个小按钮）的实测高；网格首项的占位块按它撑。 */
+    /** 吸顶块（药丸栏 + 来源 / 排序行）的实测高；网格首项的等高占位块按它撑。 */
     var stickyHeightPx by remember { mutableIntStateOf(0) }
     /** 当前分段的"已滚出像素"：首项还是作者信息块时取它的滚动偏移，首项已换成卡片即视为滚到底。 */
     // key 必须带上 activeGridState：无 key 的 remember 会把首次组合的网格（永远是视频）
-    //   永久捕获，切到图片/帖子后吸顶位移读的还是视频网格的偏移（药丸栏错位、精简标题不出现）。
+    //   永久捕获，切到图片/帖子后读的还是视频网格的偏移（精简标题不出现）。
     val scrolledPx by remember(activeGridState) {
         derivedStateOf {
             val st = activeGridState
             if (st.firstVisibleItemIndex == 0) st.firstVisibleItemScrollOffset else Int.MAX_VALUE
         }
     }
-    /** 作者信息是否已完全滚出 → 顶栏切精简模式（与吸顶块同一个真源，不会两处不一致）。 */
+    /** 作者信息是否已完全滚出 → 顶栏切精简模式、吸顶块锁定。 */
     // 与 scrolledPx 同样按 activeGridState 重新创建：否则 lambda 捕获的是首次组合的
     //   scrolledPx 委托对象，切段后仍读旧网格的偏移。
     val headerScrolled by remember(activeGridState) {
         derivedStateOf { headerHeightPx > 0 && scrolledPx >= headerHeightPx }
     }
-    /** 吸顶块的垂直位移：0 = 已触顶锁定。 */
+    /** 吸顶块的垂直位移：0 = 触顶锁定；也用于滚动条顶端同步卡在视频卡片上边缘。 */
     val stickyOffsetPx by remember(activeGridState) {
         derivedStateOf { (headerHeightPx - scrolledPx).coerceAtLeast(0) }
     }
 
     // 关注请求的忙碌态：大按钮与精简顶栏的小按钮共用同一条 toggle 通路，任一处发起两处都转圈。
     var followBusy by remember { mutableStateOf(false) }
+    // 好友按钮：只能添加、不能删除（已是好友时按钮置灰不可点）。
+    var friendBusy by remember(uid) { mutableStateOf(false) }
+    var friendError by remember(uid) { mutableStateOf<String?>(null) }
     val followAccount = profile?.asAccount() ?: IwaraAccount(
         id = uid ?: userId,
         username = profile?.handle ?: target.handle,
@@ -379,11 +390,27 @@ fun ProfileOverlay(
         profileRetry += 1
     }
 
-    // 作者信息（**不含**分段栏/筛选 —— 那两个在吸顶块里，见 ProfileStickyBar）。
+    // 在线可用性（见 [OnlineState] 的说明）。全部按归一 target 判断，不再看零散的 username/userId：
+    //   有 UUID → 直接可用；致命失败 / 资料回来仍没 UUID → 不可用；
+    //   有 handle 没 UUID（needsProfileLookup）→ 必须先解析资料；解析失败 → FAILED（给重试）。
+    // 放在 authorHeader 之前：头部骨架判据（资料解析中）要读它。
+    val onlineState = when {
+        uid != null -> OnlineState.READY
+        targetFatal || profile != null -> OnlineState.UNAVAILABLE
+        profileError != null -> OnlineState.FAILED
+        target.needsProfileLookup -> OnlineState.LOADING
+        else -> OnlineState.UNAVAILABLE
+    }
+
+    // 作者信息（**不含**分段栏/筛选 —— 那两个在吸顶块 ProfileStickyBar 里）。
     // 作为通栏首 item 放进各分段网格；horizontal padding 缩到 4dp，加上网格的 12dp contentPadding
     // 正好回到原 16dp 观感；顶部 12dp 由 measuredHeader 补（网格 contentPadding 顶部已归零，
     // 为的是让"吸顶位移 = H − 已滚出"是干净的线性关系）。
     val authorHeader: @Composable () -> Unit = {
+        // 资料解析中：头部先铺同构骨架（头像 / 名称 / 统计 / 关注按钮），资料到达后换成真实头部。
+        if (profile == null && profileError == null && onlineState == OnlineState.LOADING) {
+            SkeletonShimmerHost { SkeletonProfileHeader() }
+        } else {
         // 「主页 ↗」入口的浏览器跳转用。
         val browserContext = androidx.compose.ui.platform.LocalContext.current
         // 归一后的展示名 / handle：资料还没回来时用入口兜底，最后才是「未知作者」。
@@ -429,7 +456,7 @@ fun ProfileOverlay(
                 // 有 handle/username 才显示；本地作者（只有 localAuthorKey）没有个人页链接，不显示。
                 handle?.let { h ->
                     Spacer(Modifier.size(8.dp))
-                    Surface(
+                    PressSurface(
                         onClick = { openInBrowser(browserContext, "https://www.iwara.tv/profile/$h") },
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
@@ -455,56 +482,170 @@ fun ProfileOverlay(
             //   长简介才出现按钮，短简介不留白。
             profile?.bio?.takeIf { it.isNotBlank() }?.let { ExpandableBio(it) }
 
-            // 关注按钮：登录后、且不是自己才显示。
-            // 点击后按钮内转圈 + 变灰不可再点，文字做一次淡入切换；「已关注」用另一套配色。
+            // 关注 / 好友按钮行：登录后、且不是自己才显示。
+            // 关注按钮点击后按钮内转圈 + 变灰不可再点；「已关注」用另一套配色。
+            // 好友按钮三态：未加好友 → 「添加好友」（人 + 加号，主色实心）；
+            //   请求已发待通过 → 「待办」（两个人 + 右下角小钟表，浅底灰字置灰）；
+            //   已是好友 → 「好友」（两个人，浅底灰字置灰；本页不支持删除好友）。
             if (session.loggedIn && uid != null && uid != session.userId) {
-                Button(
-                    onClick = {
-                        val target = uid ?: return@Button
-                        if (followBusy) return@Button
-                        followBusy = true
-                        cvm.toggleFollow(target, followingState, scope = scope) { _, err ->
-                            followBusy = false
-                            // 失败不静默 —— 存进 followError 在按钮下方提示
-                            //（人话/技术细节按 debug 开关在渲染处取轨）；成功时 err 为 null 顺带清掉旧提示。
-                            followError = err
-                        }
-                    },
-                    enabled = !followBusy,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (followingState) {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        contentColor = if (followingState) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onPrimary
-                        }
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)
+                val authorId = uid
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (followBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.size(10.dp))
-                    }
-                    AnimatedContent(
-                        targetState = followingState,
-                        transitionSpec = {
-                            (fadeIn(tween(200)) + scaleIn(initialScale = 0.9f)) togetherWith fadeOut(tween(120))
+                    Button(
+                        onClick = {
+                            if (followBusy) return@Button
+                            followBusy = true
+                            cvm.toggleFollow(authorId, followingState, scope = scope) { _, err ->
+                                followBusy = false
+                                // 失败不静默 —— 存进 followError 在按钮下方提示
+                                //（人话/技术细节按 debug 开关在渲染处取轨）；成功时 err 为 null 顺带清掉旧提示。
+                                followError = err
+                            }
                         },
-                        label = "followLabel"
-                    ) { followed -> Text(if (followed) tr("已关注", "Following") else tr("关注", "Follow")) }
+                        enabled = !followBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (followingState) {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = if (followingState) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
+                            }
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (followBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.size(10.dp))
+                        }
+                        AnimatedContent(
+                            targetState = followingState,
+                            transitionSpec = {
+                                (fadeIn(tween(200)) + scaleIn(initialScale = 0.9f)) togetherWith fadeOut(tween(120))
+                            },
+                            label = "followLabel"
+                        ) { followed ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    if (followed) Icons.Filled.Check else Icons.Filled.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.size(6.dp))
+                                Text(if (followed) tr("已关注", "Following") else tr("关注", "Follow"))
+                            }
+                        }
+                    }
+
+                    if (isFriend) {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            // 两个人图标（已是好友，不可删除；不再叠对勾角标）。
+                            Icon(
+                                Icons.Filled.Group,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            Text(tr("好友", "Friends"))
+                        }
+                    } else if (friendPending) {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            // 两个人图标 + 右下角小钟表：请求已发出，等待对方通过（待办，不可重复点）。
+                            Box(Modifier.size(20.dp)) {
+                                Icon(
+                                    Icons.Filled.Group,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp).align(Alignment.Center)
+                                )
+                                Surface(
+                                    modifier = Modifier.align(Alignment.BottomEnd).size(11.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Schedule,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(1.5.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.size(8.dp))
+                            Text(tr("待办", "Pending"))
+                        }
+                    } else {
+                        // 与关注按钮同配色：未加好友 = 主色实心，已加好友 = 浅底灰字（见上面的 isFriend 分支）。
+                        Button(
+                            onClick = {
+                                if (friendBusy) return@Button
+                                friendBusy = true
+                                cvm.addFriend(authorId, scope = scope) { err ->
+                                    friendBusy = false
+                                    friendError = err
+                                }
+                            },
+                            enabled = !friendBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (friendBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Filled.PersonAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.size(8.dp))
+                            Text(tr("添加好友", "Add friend"))
+                        }
+                    }
                 }
             }
 
-            // 关注失败提示。
+            // 关注 / 好友失败提示。
             followError?.let {
+                Text(
+                    debugAwareErrorText(it),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+            }
+            friendError?.let {
                 Text(
                     debugAwareErrorText(it),
                     color = MaterialTheme.colorScheme.error,
@@ -539,9 +680,10 @@ fun ProfileOverlay(
                 )
             }
         }
+        }
     }
 
-    /** 作者信息（含顶部 12dp 内缩）+ 实测高 —— 静态分支（没有网格）也用它，保证吸顶位移算得准。 */
+    /** 作者信息（含顶部 12dp 内缩）+ 实测高 —— 也是精简顶栏切换的阈值。 */
     val measuredHeader: @Composable () -> Unit = {
         Box(
             Modifier
@@ -550,7 +692,33 @@ fun ProfileOverlay(
         ) { authorHeader() }
     }
 
-    // 网格的通栏首 item：作者信息 + **等高的占位块**（静止时占位块正好是吸顶块的位置 ⇒
+    // 分段切换：保持当前的"已吸顶"状态 —— 已经吸顶的新分段也停在吸顶位置（作者信息保持隐藏、
+    //   内容从第 1 条开始），屏幕不跳；没吸顶的照旧回到顶部。
+    val onProfileSegment: (Int) -> Unit = { idx ->
+        val next = ProfileSegment.entries.getOrNull(idx)
+        if (next != null && next != segment) {
+            val stuck = headerScrolled
+            val h = headerHeightPx
+            val target = when (next) {
+                ProfileSegment.VIDEOS -> videosGridState
+                ProfileSegment.IMAGES -> imagesGridState
+                ProfileSegment.POSTS -> postsGridState
+            }
+            segment = next
+            if (h > 0) scope.launch { target.scrollToItem(0, if (stuck) h else 0) }
+        }
+    }
+    val onProfileSource: (String) -> Unit = { sourceFilter = it }
+    val onProfileSort: (String) -> Unit = { picked ->
+        sort = picked
+        when (segment) {
+            ProfileSegment.VIDEOS -> loadVideos(force = true)
+            ProfileSegment.IMAGES -> loadImages(force = true)
+            else -> loadPosts(force = true)
+        }
+    }
+
+    // 网格的通栏首 item：作者信息 + **等高的吸顶块占位**（静止时占位块正好是吸顶块的位置 ⇒
     // 布局与"没有吸顶"时逐像素一致，且不会出现两个药丸栏重影）。
     val headerItem: @Composable () -> Unit = {
         Column {
@@ -561,23 +729,13 @@ fun ProfileOverlay(
 
     // ---- 连续滚动条（视频 / 图片 / 帖子三段共用）----
     // 头是网格的通栏首项（作者信息 + 吸顶块等高占位）⇒ headerItemCount = 1；
-    //   头高 = 作者信息实测高 + 吸顶占位高（与首项逐像素一致，头滚出前后比例才连续）。
-    // 轨道顶部从吸顶药丸栏（本页的"悬浮搜索栏"）下沿开始，不穿过顶栏/药丸栏。
-    val scrollbarTopPaddingPx = stickyHeightPx
+    //   头高 = 作者信息实测高 + 吸顶块实测高（与首项逐像素一致，头滚出前后比例才连续）。
+    // 轨道顶端 = 吸顶块下沿（视频卡片区域的上边缘）：吸顶块还在作者信息下方时随它同步上移，
+    //   锁顶后停在吸顶块下沿，不再被吸顶层盖住，也不会错位到作者信息中间。
+    val scrollbarTopPaddingPx: () -> Int = { stickyOffsetPx + stickyHeightPx }
     val scrollbarHeaderHeightPx: () -> Int = { headerHeightPx + stickyHeightPx }
     val scrollbarLabel = profile?.displayName ?: displayName ?: localAuthorName ?: target.handle
         ?: tr("作者主页", "Author profile")
-
-    // 在线可用性（见 [OnlineState] 的说明）。全部按归一 target 判断，不再看零散的 username/userId：
-    //   有 UUID → 直接可用；致命失败 / 资料回来仍没 UUID → 不可用；
-    //   有 handle 没 UUID（needsProfileLookup）→ 必须先解析资料；解析失败 → FAILED（给重试）。
-    val onlineState = when {
-        uid != null -> OnlineState.READY
-        targetFatal || profile != null -> OnlineState.UNAVAILABLE
-        profileError != null -> OnlineState.FAILED
-        target.needsProfileLookup -> OnlineState.LOADING
-        else -> OnlineState.UNAVAILABLE
-    }
 
     // ---- 作者页空白排查：关键节点记诊断日志（设置 › 开发者 › 诊断日志）----
     LaunchedEffect(Unit) {
@@ -689,7 +847,7 @@ fun ProfileOverlay(
             }
         )
 
-        // ---- 内容区（各分段各自独立滚动；头部/分段栏都在同一条滚动链里）----
+        // ---- 内容区（各分段各自独立滚动；作者信息是网格首项，药丸栏 + 排序行是吸顶块）----
         // 切分段只换网格、头部原地不动（不做整块横向滑动，否则会把头部/分段栏一起推出去）。
         //
         // 顶部拉伸 = 整页零形变，做法是 `LocalOverscrollConfiguration provides null`：
@@ -736,7 +894,8 @@ fun ProfileOverlay(
                     ProfileSegment.IMAGES -> when (onlineState) {
                         OnlineState.READY -> PagedGrid(
                             state = images,
-                            columns = GridCells.Adaptive(120.dp),
+                            // 与骨架一致：固定三列紧凑图卡。
+                            columns = GridCells.Fixed(3),
                             emptyHint = tr("暂无图片", "No images yet"),
                             gridState = imagesGridState,
                             header = headerItem,
@@ -745,7 +904,9 @@ fun ProfileOverlay(
                             key = { it.id ?: it.hashCode().toString() },
                             scrollbarEmptyLabel = scrollbarLabel,
                             scrollbarTopPaddingPx = scrollbarTopPaddingPx,
-                            scrollbarHeaderHeightPx = scrollbarHeaderHeightPx
+                            scrollbarHeaderHeightPx = scrollbarHeaderHeightPx,
+                            skeletonKind = FeedSkeletonKind.IMAGE,
+                            revealKeyPrefix = "profileImages"
                         ) { image ->
                             ImageCardOnline(
                                 image = image,
@@ -754,9 +915,13 @@ fun ProfileOverlay(
                                 onAuthorClick = { image.user?.let { actions.openAccountProfile(it) } }
                             )
                         }
-                        // 非 READY 时**头部照旧在最上面**（分段栏是吸顶块，恒在）——
+                        // 非 READY 时**头部照旧在最上面**（吸顶药丸栏恒在）——
                         //   否则分段栏一起消失，切到「图片」后就切不回「视频」。
-                        OnlineState.LOADING -> HeaderWithHint(measuredHeader) { SegmentLoading() }
+                        OnlineState.LOADING -> SkeletonBelowHeader(
+                            measuredHeader,
+                            FeedSkeletonKind.IMAGE,
+                            topPadding = with(LocalDensity.current) { stickyHeightPx.toDp() } + GRID_CARD_GAP
+                        )
                         OnlineState.FAILED -> HeaderWithHint(measuredHeader) {
                             OnlineFailedHint { retryProfile() }
                         }
@@ -786,7 +951,9 @@ fun ProfileOverlay(
                             key = { it.id ?: it.hashCode().toString() },
                             scrollbarEmptyLabel = scrollbarLabel,
                             scrollbarTopPaddingPx = scrollbarTopPaddingPx,
-                            scrollbarHeaderHeightPx = scrollbarHeaderHeightPx
+                            scrollbarHeaderHeightPx = scrollbarHeaderHeightPx,
+                            skeletonKind = FeedSkeletonKind.POST,
+                            revealKeyPrefix = "profilePosts"
                         ) { post ->
                             PostCard(
                                 post = post,
@@ -794,8 +961,12 @@ fun ProfileOverlay(
                                 onAuthorClick = { post.user?.let { actions.openAccountProfile(it) } }
                             )
                         }
-                        // 非 READY 也保留头部（分段栏是吸顶块，恒在，同「图片」栏说明）。
-                        OnlineState.LOADING -> HeaderWithHint(measuredHeader) { SegmentLoading() }
+                        // 非 READY 也保留头部（吸顶药丸栏恒在，同「图片」栏说明）。
+                        OnlineState.LOADING -> SkeletonBelowHeader(
+                            measuredHeader,
+                            FeedSkeletonKind.POST,
+                            topPadding = with(LocalDensity.current) { stickyHeightPx.toDp() } + GRID_CARD_GAP
+                        )
                         OnlineState.FAILED -> HeaderWithHint(measuredHeader) {
                             OnlineFailedHint { retryProfile() }
                         }
@@ -817,35 +988,15 @@ fun ProfileOverlay(
 
                 // ---- 吸顶块（全页唯一的一份药丸栏 + 两个小按钮）----
                 // 位移 0 = 触顶锁定（内容从它下面滑过）；位移 = H 时正好压住网格首项里的等高占位块 ⇒
-                // 静止时与"没有吸顶"的排版逐像素一致。位移在 layout 相位读，滚动时不触发重组。
+                //   静止时与"没有吸顶"的排版逐像素一致。位移在 layout 相位读，滚动时不触发重组。
+                // 只有滚到最顶、作者信息还在时，本块才位于作者信息下方一起完整显示。
                 ProfileStickyBar(
                     segment = segment,
                     sourceFilter = sourceFilter,
                     sort = sort,
-                    onSegment = { idx ->
-                        val next = ProfileSegment.entries.getOrNull(idx) ?: return@ProfileStickyBar
-                        if (next == segment) return@ProfileStickyBar
-                        // 切分段保持当前的"展开/吸顶"状态：已经吸顶的新分段也停在吸顶位置
-                        //   （作者信息保持隐藏、内容从第 1 条开始），屏幕不跳；没吸顶的照旧停在顶部。
-                        val stuck = headerScrolled
-                        val h = headerHeightPx
-                        val target = when (next) {
-                            ProfileSegment.VIDEOS -> videosGridState
-                            ProfileSegment.IMAGES -> imagesGridState
-                            ProfileSegment.POSTS -> postsGridState
-                        }
-                        segment = next
-                        if (h > 0) scope.launch { target.scrollToItem(0, if (stuck) h else 0) }
-                    },
-                    onSourceFilter = { sourceFilter = it },
-                    onSort = { picked ->
-                        sort = picked
-                        when (segment) {
-                            ProfileSegment.VIDEOS -> loadVideos(force = true)
-                            ProfileSegment.IMAGES -> loadImages(force = true)
-                            else -> loadPosts(force = true)
-                        }
-                    },
+                    onSegment = onProfileSegment,
+                    onSourceFilter = onProfileSource,
+                    onSort = onProfileSort,
                     onHeight = { stickyHeightPx = it },
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -874,7 +1025,7 @@ private fun authorRowKeys(row: AuthorVideoRow): Pair<String, List<String>?> = wh
  * 「本地」只展示本地视频。所有行共用 `Modifier.animateItem()`。
  *
  * 头部（[header]）是**通栏首 item**：里面是"作者信息 + 等高的吸顶块占位"，所以整页只有一条滚动链；
- * 药丸栏由页面层的吸顶块负责，网格里看不到它，也就不会重影。
+ * 药丸栏 + 来源 / 排序行由页面层的吸顶块负责，网格里看不到它，也就不会重影。
  */
 @Composable
 private fun AuthorVideosGrid(
@@ -891,8 +1042,8 @@ private fun AuthorVideosGrid(
     onRetryProfile: () -> Unit,
     /** 连续滚动条：拖动气泡文案（作者名）；null = 不画。 */
     scrollbarLabel: String?,
-    /** 滚动条轨道顶部下沿（吸顶药丸栏实测高，px）。 */
-    scrollbarTopPaddingPx: Int,
+    /** 滚动条轨道顶端（= 吸顶块下沿 / 视频卡片区域上边缘，px；随其移动同步读取）。 */
+    scrollbarTopPaddingPx: () -> Int,
     /** 通栏首项（作者信息 + 吸顶占位）总高（px），滚动条按它折算头高。 */
     scrollbarHeaderHeightPx: () -> Int,
     /** target 不可用（没有任何可用标识）时的占位文案。 */
@@ -955,21 +1106,34 @@ private fun AuthorVideosGrid(
     val scrollBackdrop = rememberGlassScrollBackdrop()
     // 拖滚动条不走手势滚动（走 requestScrollToItem），**不会**置 isScrollInProgress ⇒ 单独记「scrub 中」并入冻结判据。
     var scrollbarDragging by remember { mutableStateOf(false) }
+    // 首屏骨架：资料打底阶段（onlineState = LOADING）或已有 UUID 直接拉视频的首屏（onlineReady 且
+    // 第一页加载中、尚无任何行）都算。只认 onlineState 会让 UUID 作者页在第一页视频加载时退化成转圈。
+    val firstLoadSkeleton = rows.isEmpty() && shownRows.isEmpty() && sourceFilter != SOURCE_LOCAL &&
+        (onlineState == OnlineState.LOADING ||
+            (onlineReady && state.loading && state.error == null))
+    val skeletonActive = firstLoadSkeleton ||
+        (onlineReady && sourceFilter != SOURCE_LOCAL && state.loading && shownRows.isNotEmpty())
     Box(Modifier.fillMaxSize()) {
+        SkeletonShimmerHost(Modifier.fillMaxSize(), enabled = skeletonActive) {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(2),
             modifier = Modifier.fillMaxSize().glassScrollBackdropSource(scrollBackdrop) { gridState.isScrollInProgress || scrollbarDragging },
-            // 顶部不留 contentPadding —— 顶部 12dp 内缩由首项（作者信息）自带，
-            //   "已滚出像素 → 吸顶块位移 = H − 已滚出"才是干净的线性关系。
+            // 顶部不留 contentPadding —— 顶部 12dp 内缩由首项（通栏头部）自带。
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(GRID_CARD_GAP),
+            verticalArrangement = Arrangement.spacedBy(GRID_CARD_GAP)
         ) {
-            // 头部 = 通栏首 item（作者信息 + 吸顶块占位）：先滚走它再滚内容、同一条惯性。
+            // 头部 = 通栏首 item（作者信息 + 按钮 + 药丸 + 排序行）：随内容一起滚走。
             item(span = { GridItemSpan(maxLineSpan) }, key = "__header__") { header() }
 
             if (shownRows.isEmpty()) {
+                if (firstLoadSkeleton) {
+                    // 首屏骨架：6 张同构视频卡（2 列 × 3 行），不再显示居中转圈。
+                    items(count = 6, key = { "__sk_video_$it" }, contentType = { "skeleton" }) {
+                        SkeletonVideoCard(Modifier.fillMaxWidth())
+                    }
+                } else {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "__placeholder__") {
                     // 懒布局子项的高度约束是无限的，占位要给固定高度才能居中。
                     Box(
@@ -1009,10 +1173,17 @@ private fun AuthorVideosGrid(
                         }
                     }
                 }
+                }
             } else {
                 // 单一 items 块：当前筛选的行，全部带 animateItem —— 翻页时新行淡入。
+                // animateItem 必须挂在 Lazy 条目根节点（经 SkeletonRevealItem 的 modifier 下发），
+                // 包在内部 Box 上 LazyLayout 的 item animator 读不到。
                 itemsIndexed(shownRows, key = { index, _ -> shownKeys[index] }) { index, row ->
-                    Box(Modifier.animateItem()) {
+                    SkeletonRevealItem(
+                        key = "authorVideo:${shownKeys[index]}",
+                        row = index / 2,
+                        modifier = Modifier.animateItem()
+                    ) {
                         when (row) {
                             is AuthorVideoRow.LocalV -> VideoCard(
                                 video = row.video,
@@ -1028,6 +1199,12 @@ private fun AuthorVideosGrid(
                     }
                 }
 
+                // 翻页占位：底部追加 2 张同构视频骨架卡。
+                if (onlineReady && sourceFilter != SOURCE_LOCAL && state.loading) {
+                    items(count = 2, key = { "__sk_author_footer_$it" }, contentType = { "skeleton" }) {
+                        SkeletonVideoCard(Modifier.fillMaxWidth())
+                    }
+                }
                 // 纯本地作者（没有 UUID）不发在线请求 → 也就没有"加载更多"可言；「本地」筛选同理。
                 if (onlineReady && sourceFilter != SOURCE_LOCAL) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "__footer__") {
@@ -1036,8 +1213,9 @@ private fun AuthorVideosGrid(
                 }
             }
         }
+        }   // 骨架微光宿主到此结束
 
-        // 连续滚动条：轨道顶部从吸顶药丸栏（悬浮搜索栏）下沿开始，头按通栏首项折算；
+        // 连续滚动条：轨道顶端对齐视频卡片区域上边缘（吸顶块下沿）并随其移动；
         //   回到顶部按钮在它左下方（end=24dp），两者不重叠。
         ProfileGridScrollbar(
             state = gridState,

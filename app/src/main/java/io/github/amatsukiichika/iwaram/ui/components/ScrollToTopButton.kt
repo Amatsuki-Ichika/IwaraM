@@ -128,20 +128,18 @@ fun ScrollToTopButton(
 /**
  * 回到顶部的**滚动过渡动画**（[ScrollToTopButton] 各调用点共用一对重载）。
  *
- * 不直接 `animateScrollToItem(0)`：千级库从深处回顶要飞越上千个条目（沿途合成/回收一大串，
- * 有掉帧风险）；而直接 `scrollToItem(0)` 会"闪回去"。折中：比 [TO_TOP_ANIMATE_WINDOW] 远时
- * 先瞬移进窗口、再对最后一段播动画 —— 任何深度都有可见的收尾滑动，合成工作量又恒定。
+ * 直接交给 Compose 的 `animateScrollToItem(0)`：远距离时它会在动画过程中按固定步长
+ * （100 × 每行槽数）瞬移跳过已经掠过的条目，既不会把上千个条目全部组合一遍，速度也连续
+ * 不跳变；收尾是默认无回弹弹簧的减速，到顶即停。**不要**在调用前手工 `scrollToItem(24)`
+ * 再自绘曲线：那一跳本身可见（深处一点就瞬移一屏），而自算的固定 520ms easeOutQuart 对
+ * 远距离起点速度过大、对估算误差只能靠最后的 snap 硬拉回，运动是错的。
  * 动画中再点/拖滚动条会自然打断（scroll 互斥）。
  */
-private const val TO_TOP_ANIMATE_WINDOW = 24
-
 suspend fun LazyGridState.animateScrollToTop() {
-    if (firstVisibleItemIndex > TO_TOP_ANIMATE_WINDOW) scrollToItem(TO_TOP_ANIMATE_WINDOW)
     animateScrollToItem(0)
 }
 
 /** 列表版：LazyListState 与 LazyGridState 无公共接口，同款各写一份薄实现。 */
 suspend fun LazyListState.animateScrollToTop() {
-    if (firstVisibleItemIndex > TO_TOP_ANIMATE_WINDOW) scrollToItem(TO_TOP_ANIMATE_WINDOW)
     animateScrollToItem(0)
 }

@@ -40,9 +40,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * [splashReleased] 由 Activity 在系统启动图交接完成后置真（见 MainActivity 的说明）：
  * 系统图标会保持静态直到那一刻，因此这里的标志从第一帧起就必须与系统图标完全一致。
+ * [markRect] 是系统启动图里实际画出的标志像素矩形（按测量到的白像素外框换算，见
+ * [SplashTimeline.markRectForGlyphBox]）：有值时标志按它画（任何屏幕比例都与系统图标同大同位），
+ * null（Android 12 以下 / 未测到）时退回按屏宽比例 [SplashTimeline.MARK_WIDTH_FRACTION] 居中。
  */
 @Composable
-fun IwaraLaunchSplash(splashReleased: State<Boolean>, onFinished: () -> Unit) {
+fun IwaraLaunchSplash(
+    splashReleased: State<Boolean>,
+    onFinished: () -> Unit,
+    markRect: State<SplashTimeline.SplashMarkRect?>? = null
+) {
     // 遮罩期间返回键不退出应用；动画很短，结束后恢复正常返回。
     BackHandler { }
     val progress = remember { Animatable(0f) }
@@ -87,7 +94,7 @@ fun IwaraLaunchSplash(splashReleased: State<Boolean>, onFinished: () -> Unit) {
                 }
             }
     ) {
-        drawLaunchSplash(progress.value * SplashTimeline.TOTAL_MS, markPath, barPath)
+        drawLaunchSplash(progress.value * SplashTimeline.TOTAL_MS, markPath, barPath, markRect?.value)
     }
 }
 
@@ -97,8 +104,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private const val MARK_VIEW_WIDTH = 645f
-private const val MARK_VIEW_HEIGHT = 413f
+private const val MARK_VIEW_WIDTH = SplashTimeline.MARK_VIEW_WIDTH
+private const val MARK_VIEW_HEIGHT = SplashTimeline.MARK_VIEW_HEIGHT
 
 // 裁剪矩形的下边界必须用路径的实际外框：三角右下的弧线画到 y≈416.78，比 413 的设计框
 // 多出近 4 单位。若按 413 裁剪，合入与放大时三角底部会被平着切掉一条。
@@ -144,12 +151,19 @@ private val BAR_SCALE_PIVOT = Offset(15.5f, MARK_VIEW_HEIGHT / 2f)
 private fun parsePath(data: String, fillType: PathFillType): Path =
     PathParser().parsePathString(data).toPath().apply { this.fillType = fillType }
 
-private fun DrawScope.drawLaunchSplash(timeMs: Float, markPath: Path, barPath: Path) {
-    val markWidth = size.width * SplashTimeline.MARK_WIDTH_FRACTION
+private fun DrawScope.drawLaunchSplash(
+    timeMs: Float,
+    markPath: Path,
+    barPath: Path,
+    measuredRect: SplashTimeline.SplashMarkRect?
+) {
+    // 有系统图标实测矩形就按它画（尺寸与位置同系统图标）；否则退回按屏宽比例居中。
+    val measured = measuredRect?.takeIf { it.width > 1f && it.height > 1f }
+    val markWidth = measured?.width ?: (size.width * SplashTimeline.MARK_WIDTH_FRACTION)
     val markHeight = markWidth * MARK_VIEW_HEIGHT / MARK_VIEW_WIDTH
     val scale = markWidth / MARK_VIEW_WIDTH
-    val left = (size.width - markWidth) / 2f
-    val top = (size.height - markHeight) / 2f
+    val left = measured?.left ?: ((size.width - markWidth) / 2f)
+    val top = measured?.top ?: ((size.height - markHeight) / 2f)
 
     when (SplashTimeline.phaseAt(timeMs)) {
         Phase.BEAT -> {

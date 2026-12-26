@@ -239,7 +239,7 @@ object IwaraClient {
      * 共享 Gson：额外注册 [NullSkippingListTypeAdapterFactory]，把坏响应数组里的 null 元素
      * 在反序列化时丢掉 —— 否则 `{"results":[null]}` 会变成含 null 的 `List<T>`，消费端直接 NPE。
      */
-    private val gson: Gson by lazy {
+    internal val gson: Gson by lazy {
         GsonBuilder()
             .registerTypeAdapterFactory(NullSkippingListTypeAdapterFactory)
             .create()
@@ -464,6 +464,10 @@ interface IwaraBrowseService {
     @GET("profile/{username}")
     suspend fun profile(@Path("username") username: String): IwaraProfileData
 
+    /** 与 [profile] 同一端点的原始 JSON（诊断好友关系字段用；不输出任何个人数据）。 */
+    @GET("profile/{username}")
+    suspend fun profileRaw(@Path("username") username: String): com.google.gson.JsonElement
+
     @GET("user/{id}/following")
     suspend fun following(
         @Path("id") id: String,
@@ -481,20 +485,90 @@ interface IwaraBrowseService {
 
     /**
      * 好友列表（GET /user/{id}/friends）。私密视频只对好友开放，播放前据此判断权限。
-     * 服务端未提供该端点时调用方回退「互相关注」近似，不让播放链路依赖它。
+     * 返回原始 JSON：好友边是否处于「待办」（待对方通过）没有公开文档，由
+     * [io.github.amatsukiichika.iwaram.ui.browse.parseFriendPage] 在原始结构上做启发式识别。
+     * 服务端未提供该端点时调用方保持未打底，不让播放链路依赖它。
      */
     @GET("user/{id}/friends")
     suspend fun friends(
         @Path("id") id: String,
         @Query("page") page: Int,
         @Query("limit") limit: Int
-    ): IwaraPage<IwaraFollowEdge>
+    ): com.google.gson.JsonObject
+
+    /**
+     * 待处理好友请求（对方尚未通过）的候选端点：iwara 未公开该接口文档，开发者模式下打底时
+     * 按顺序探测，命中一个后本会话固定使用它；正常模式不探测（避免每次冷启白发一串 404），
+     * 待办状态来自 `/friends` 页解析与本地持久化记录。
+     */
+    @GET("user/{id}/friends/pending")
+    suspend fun pendingFriends(
+        @Path("id") id: String,
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): com.google.gson.JsonElement
+
+    @GET("user/{id}/friends/requests")
+    suspend fun friendRequestsViaCollection(
+        @Path("id") id: String,
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): com.google.gson.JsonElement
+
+    @GET("user/{id}/friend-requests")
+    suspend fun friendRequestsViaResource(
+        @Path("id") id: String,
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): com.google.gson.JsonElement
+
+    @GET("user/{id}/friends/outgoing")
+    suspend fun pendingFriendsOutgoing(
+        @Path("id") id: String,
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): com.google.gson.JsonElement
+
+    @GET("user/{id}/friends/requested")
+    suspend fun pendingFriendsRequested(
+        @Path("id") id: String,
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): com.google.gson.JsonElement
+
+    @GET("user/{id}/friendRequests")
+    suspend fun friendRequestsCamel(
+        @Path("id") id: String,
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): com.google.gson.JsonElement
+
+    @GET("user/{id}/pending-friends")
+    suspend fun pendingFriendsHyphen(
+        @Path("id") id: String,
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): com.google.gson.JsonElement
+
+    @GET("friends/requests")
+    suspend fun friendRequestsRoot(
+        @Query("page") page: Int,
+        @Query("limit") limit: Int
+    ): com.google.gson.JsonElement
 
     @POST("user/{id}/followers")
     suspend fun follow(@Path("id") id: String): retrofit2.Response<ResponseBody>
 
     @DELETE("user/{id}/followers")
     suspend fun unfollow(@Path("id") id: String): retrofit2.Response<ResponseBody>
+
+    /**
+     * 发起好友请求（POST /user/{id}/friends）：iwara 原生是请求制，成功后只写入待办状态
+     * （不直接成为好友，对方通过前不解锁私密视频；见 IwaraClientSocial）。
+     * 不支持删除好友（界面在成为好友后按钮置灰不可点）。
+     */
+    @POST("user/{id}/friends")
+    suspend fun addFriend(@Path("id") id: String): retrofit2.Response<ResponseBody>
 
     @GET("user/{id}/content/{type}")
     suspend fun userContent(

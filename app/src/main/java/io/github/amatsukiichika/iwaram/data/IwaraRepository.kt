@@ -507,6 +507,15 @@ class IwaraRepository(
         _rating.value = value
     }
 
+    /** 账号级本地缓存：已发出、对方尚未通过的好友请求作者 id（按账号分开存，换号不串）。 */
+    fun getPendingFriendIds(accountId: String): Set<String> =
+        prefs.getStringSet("pending_friends_$accountId", emptySet())?.toSet().orEmpty()
+
+    fun setPendingFriendIds(accountId: String, ids: Set<String>) {
+        // 传新集合副本：SharedPreferences 不复制 StringSet，复用可变集合会读回被改写的值。
+        prefs.edit().putStringSet("pending_friends_$accountId", HashSet(ids)).apply()
+    }
+
     /**
      * 默认 R18：开启后**隐藏分级筛选项**并在在线/本地都强制只看 R18。
      * 与 [getRating]（上次手选的分级）互不覆盖 —— 关闭后回到原来的选择。
@@ -561,6 +570,7 @@ class IwaraRepository(
         _debugDetails.value = value
     }
 
+    /* ---------- 本地库分级筛选 ---------- */
 
     /** 本地库的分级筛选（all / general / ecchi）；与在线页的 [getRating] 相互独立。 */
     fun getLocalRating(): String = prefs.getString("local_rating", "all") ?: "all"

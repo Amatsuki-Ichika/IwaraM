@@ -18,18 +18,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SuggestionChip
+import io.github.amatsukiichika.iwaram.ui.components.PressSuggestionChip as SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,8 +69,20 @@ fun SearchPill(
      */
     onLostFocus: (() -> Unit)? = null,
     /** 底色透明度：主页展开态 0.10、收起态 0.06（保持一致观感）。 */
-    containerAlpha: Float = 0.10f
+    containerAlpha: Float = 0.10f,
+    /**
+     * 内容（占位文字 / 输入 / 清除键）的透明度与模糊（dp）——主页按 [SearchSlotMotion] 逐帧下发，
+     * 筛选面板恒为默认 1 / 0。放大镜图标不参与内容淡入（它是展开的锚点）。
+     */
+    contentAlpha: Float = 1f,
+    contentBlur: Float = 0f,
+    /** false 时输入框不可聚焦、清除键不响应（展开 / 收起动画进行中）。 */
+    interactive: Boolean = true
 ) {
+    val contentFx = Modifier
+        .graphicsLayer { alpha = contentAlpha }
+        // 无界模糊：光晕不被文字 / 图标的矩形边界裁切，外层胶囊 clip 负责圆角形状。
+        .then(if (contentBlur > 0.05f) Modifier.blur(contentBlur.dp, BlurredEdgeTreatment.Unbounded) else Modifier)
     Row(
         modifier
             .fillMaxHeight()
@@ -89,7 +104,7 @@ fun SearchPill(
             value = value,
             onValueChange = onValueChange,
             // 收起态直接禁用：输入框只要还能被点到/拿到焦点，它就会自己聚焦弹键盘。
-            enabled = !collapsed,
+            enabled = !collapsed && interactive,
             modifier = Modifier.then(
                 if (collapsed) {
                     // 收起态：同一个输入框，尺寸归 0（不重建、不丢状态/焦点，且完全不可命中）
@@ -108,6 +123,7 @@ fun SearchPill(
                                 Modifier
                             }
                         )
+                        .then(contentFx)
                 }
             ),
             textStyle = TextStyle(
@@ -128,7 +144,10 @@ fun SearchPill(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            // 透明度 / 模糊由 BasicTextField 外层已套的 contentFx 统一承担，
+                            // 这里不要再套一遍（否则占位文字是 alpha² + 双重模糊）。
+                            modifier = Modifier
                         )
                     }
                     inner()
@@ -136,7 +155,13 @@ fun SearchPill(
             }
         )
         if (!collapsed && onClear != null) {
-            IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+            IconButton(
+                onClick = onClear,
+                enabled = interactive,
+                modifier = Modifier
+                    .size(32.dp)
+                    .graphicsLayer { alpha = contentAlpha }
+            ) {
                 Icon(
                     Icons.Filled.Close,
                     contentDescription = tr("清空", "Clear"),

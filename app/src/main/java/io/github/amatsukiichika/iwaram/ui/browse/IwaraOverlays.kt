@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -10,13 +11,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -99,12 +103,18 @@ fun TagVideosOverlay(tagId: String, cvm: IwaraClientViewModel, actions: IwaraNav
 internal fun Avatar(account: IwaraAccount?, size: Int = 36) {
     val url = IwaraClient.avatarUrl(account?.avatar)
     if (url != null) {
-        AsyncImage(
-            model = url,
-            contentDescription = null,
-            modifier = Modifier.size(size.dp).clip(CircleShape),
-            contentScale = ContentScale.Crop
-        )
+        var loaded by remember(url) { mutableStateOf(false) }
+        Box(Modifier.size(size.dp).clip(CircleShape)) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                onSuccess = { loaded = true },
+                onError = { loaded = true }
+            )
+            if (!loaded) SkeletonBox(Modifier.matchParentSize(), CircleShape)
+        }
     } else {
         Icon(
             Icons.Filled.Person,

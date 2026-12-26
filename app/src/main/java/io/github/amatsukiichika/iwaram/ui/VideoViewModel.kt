@@ -28,17 +28,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.YearMonth
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /** Iwara 客户端模块与本地库共用的本地视频 ViewModel：筛选、排序、导入、扫描、设置。 */
 class VideoViewModel(private val app: IwaraApp) : ViewModel() {
@@ -47,13 +47,12 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
 
     private var rawVideos: List<VideoEntity> = emptyList()
     private var rawTags: List<TagEntity> = emptyList()
-    private var mode = LibraryMode.ALL
+    private var mode = LibraryMode.VIDEO
     private var selectedAuthorId: String? = null
     /** 本地库选中的 tag（多选，**全都含**语义；空 = 没在按 tag 筛）。 */
     private var selectedTagIds: List<String> = emptyList()
-    private var selectedTime: TimeBucket? = null
     private var selectedFolder: String? = null
-    private var sortMode = SortMode.NEWEST
+    private var sort = SortState.DEFAULT
     private var showTags = repo.getShowTags()
     private var query = ""
     /** 手选的分级（持久化）；「默认 R18」开启时不影响它，只影响生效值。 */
@@ -64,6 +63,31 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    /**
+     * 后台重算完成的单调计数（每完成并应用一次就 +1）。
+     *
+     * 用于「等新排序结果落定」：`UiState` 是 data class，若重排后内容与原列表结构相等
+     * （例如全部点赞数相同、空库），`MutableStateFlow` 不会发射，单靠 `uiState.first { it.videos !== … }`
+     * 会永远等不到；改等这个计数越过提交前的值即可，与列表内容是否变化无关。
+     */
+    private val _recomputeTick = MutableStateFlow(0L)
+    val recomputeTick: StateFlow<Long> = _recomputeTick.asStateFlow()
+
+    /**
+     * 排序提交（列表重排完成）时发出的一次性信号，供测试与旧调用观察。
+     * 本地页的排序切换动画改为由 [sortRequested] 驱动（点击同一帧开始逐卡上翻）。
+     */
+    private val _sortCommitted = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val sortCommitted: SharedFlow<Unit> = _sortCommitted.asSharedFlow()
+
+    /**
+     * 排序菜单里点下一项时**同一帧**发出的信号：本地页据此立刻开始切换过渡
+     * （视频视图 = 可见卡片逐卡上翻 → 回顶并重排 → 顶端卡片下翻入场；作者 / 标签视图 = 提交并回顶）。
+     * 标签 / 箭头已经在 [chooseSort] 里同步回显，不等菜单收起动画。
+     */
+    private val _sortRequested = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val sortRequested: SharedFlow<Unit> = _sortRequested.asSharedFlow()
 
     /** 扫描进度（与 [UiState] 分离，见 [ScanProgress] 的注释）。 */
     private val _scanProgress = MutableStateFlow(ScanProgress())
@@ -110,6 +134,13 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
 
     /** 搜索防抖任务（见 [setQuery]）。 */
     private var queryJob: Job? = null
+
+    /**
+     * 重算信号（只持有最新一代）。由 init 里的单一后台 worker 消费：
+     * 同一时刻只跑一份全库计算，连发（DB 连续变化 / 扫描 / 搜索）只保留最新一代，
+     * 不再为每一代各起一个并发协程把 CPU 打满。
+     */
+    private val recomputeSignal = MutableStateFlow(0L)
 
     /**
      * 本地库已入库的 iwara 视频 id 集合 —— 在线卡片左上角「已下载」药丸勾的判据
@@ -259,30 +290,53 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         val normalizedSrModel = SuperRes.normalize(rawSrModel)
         if (normalizedSrModel != rawSrModel) repo.setSuperResModel(normalizedSrModel)
 
+        // 全库重算的唯一后台 worker：串行消费最新一代（见 recomputeSignal）。
+        viewModelScope.launch(Dispatchers.Default) {
+            recomputeSignal.collect { gen ->
+                if (gen != generation) return@collect
+                val next = try {
+                    computeState()
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    // 单条坏数据不应导致崩溃循环：记录后沿用上一次的界面状态。
+                    android.util.Log.e("IwaraManager", "recompute failed", t)
+                    // 失败也算「这次重算已落定」：排序切换等 recomputeTick 前进后才换入新列表，
+                    // 不推进计数会把界面永久冻在翻转退场后的状态（列表停在旧列表 / 卡片已翻走）。
+                    if (gen == generation) _recomputeTick.update { it + 1 }
+                    return@collect
+                }
+                // 只有最新一代允许写回：乱序/过期结果不能把界面回退到旧列表。
+                _uiState.update { current -> if (gen == generation) next else current }
+                // 即使数据类相等、StateFlow 没发射，也要通知等待方「这次重算已落定」。
+                if (gen == generation) _recomputeTick.update { it + 1 }
+            }
+        }
         viewModelScope.launch {
-            repo.observeVideos().collect { rows ->
+            // conflate：扫描/下载期间 Room 连续推送整表时只处理最新一份，不排队积压。
+            repo.observeVideos().conflate().collect { rows ->
                 // 多源共存：表里一行一个文件，这里折成"一行一个视频"再往下走。
-                // 折组只影响显示与默认播放哪一份，表结构不变（不需要 Room 迁移）；
-                // 折错了最多显示不对，不会损坏用户数据。
-                val groups = groupLocalSources(rows)
-                val collapsed = groups.map { it.primary }
-                _localSources.value = groups.associate { it.key to it.sources }
-                rawVideos = collapsed
+                // O(全库) 的折组 / id 集计算放到 Default，主线程只做赋值与触发重算。
+                val prepared = withContext(Dispatchers.Default) { prepareLocalRows(rows) }
+                _localSources.value = prepared.sources
+                rawVideos = prepared.collapsed
                 // 作者二级页订阅的原始列表（不受本地库当前筛选影响）：随 DB 变化立刻反映。
                 // 这一步必须写在重算体之外：重算跑在后台且可能被作废，
                 //   而 _allVideos 的正确性只取决于 rawVideos，直接在这里赋值更准也更快。
-                _allVideos.value = collapsed
+                _allVideos.value = prepared.collapsed
                 // 内容没变就不换实例 —— 这个 Set 通过 CompositionLocal 下发给**每张
                 //   在线卡片**，换新实例会让所有可见卡片重新读一次并重组。DB 变化很频繁
                 //   （扫描/下载期间尤甚），而"已下载 id 集合"其实很少真的变。
-                val ids = collapsed.mapNotNull { v -> v.iwaraId?.takeIf { id -> id.isNotBlank() } }.toSet()
-                if (ids != _downloadedIwaraIds.value) _downloadedIwaraIds.value = ids
+                if (prepared.iwaraIds != _downloadedIwaraIds.value) {
+                    _downloadedIwaraIds.value = prepared.iwaraIds
+                }
                 recompute()
             }
         }
         viewModelScope.launch {
-            repo.observeTags().collect {
-                rawTags = it.sortedBy { t -> t.name.lowercase() }
+            repo.observeTags().conflate().collect { tags ->
+                rawTags = withContext(Dispatchers.Default) {
+                    tags.sortedBy { t -> t.name.lowercase() }
+                }
                 recompute()
             }
         }
@@ -461,9 +515,8 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
     fun selectAuthor(id: String?) {
         selectedAuthorId = id
         selectedTagIds = emptyList()
-        selectedTime = null
         selectedFolder = null
-        if (id != null) mode = LibraryMode.ALL
+        if (id != null) mode = LibraryMode.VIDEO
         recompute()
     }
 
@@ -482,63 +535,61 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
             } else {
                 selectedTagIds + id
             }
-            mode = LibraryMode.ALL
+            mode = LibraryMode.VIDEO
         }
         selectedAuthorId = null
-        selectedTime = null
         selectedFolder = null
         recompute()
     }
 
-    fun selectTime(bucket: TimeBucket?) {
-        selectedTime = bucket
-        selectedAuthorId = null
-        selectedTagIds = emptyList()
-        selectedFolder = null
-        if (bucket != null) mode = LibraryMode.ALL
-        recompute()
-    }
-
+    /** 按顶级文件夹筛选（播放页路径行）。本地页已无文件夹视图，筛选本身仍保留。 */
     fun selectFolder(key: String?) {
         selectedFolder = key
         selectedAuthorId = null
         selectedTagIds = emptyList()
-        selectedTime = null
-        if (key != null) mode = LibraryMode.ALL
+        if (key != null) mode = LibraryMode.VIDEO
         recompute()
     }
 
     fun clearFilter() {
         selectedAuthorId = null
         selectedTagIds = emptyList()
-        selectedTime = null
         selectedFolder = null
         recompute()
     }
 
     /**
-     * 选中排序后的**标签回显**（立即生效，不触发列表重算）。
+     * 选中排序项后的**标签回显**（立即生效，不触发列表重算）。
      *
-     * 列表重排在菜单收回动画落定后由调用方触发 [commitSortMode]，这样后台结果写回不会
-     * 卡进收回动画里掉帧、让每次收回时长看起来不一样。
+     * 列表重排由本地页在排序切换过渡的换序点调用 [commitSort] 完成（见 [chooseSort]）；
+     * 标签 / 箭头本身在点击同一帧就已回显，不等菜单收起。
      */
-    fun previewSortMode(m: SortMode) {
-        if (m == sortMode) return
-        sortMode = m
+    fun previewSort(next: SortState) {
+        if (next == sort) return
+        sort = next
         // 与 [setQuery] 同理：先作废在途重算，否则旧快照会把刚回显的标签盖回去。
         generation++
-        _uiState.update { it.copy(sortMode = m) }
+        _uiState.update { it.copy(sort = next) }
     }
 
-    /** 收回动画结束后提交排序：重排列表并写回 [UiState]。 */
-    fun commitSortMode() {
+    /**
+     * 菜单里点一项：同一项再点切换升 / 降序；换项时首次记为最新 / 最多（降序，见 [SortState.choose]）。
+     *
+     * 点击即回显标签并立刻发出 [sortRequested]（不等菜单收起动画）；实际重排由本地页在
+     * 过渡落点时调用 [commitSort] 完成 —— 视频视图先让可见卡片上翻退场再跳到顶部换序，
+     * 这样用户看到的是点击当下就开始的过渡，而不是 450ms 菜单收起后的迟滞更新。
+     */
+    fun chooseSort(field: SortField) {
+        val next = sort.choose(field)
+        if (next == sort) return
+        previewSort(next)
+        _sortRequested.tryEmit(Unit)
+    }
+
+    /** 提交排序：重排列表并写回 [UiState]，同时发出 [sortCommitted] 信号。 */
+    fun commitSort() {
         recompute()
-    }
-
-    fun setSortMode(m: SortMode) {
-        val changed = m != sortMode
-        previewSortMode(m)
-        if (changed) recompute()
+        _sortCommitted.tryEmit(Unit)
     }
 
     /** 只写仓库真源，界面刷新由 init 里的订阅统一驱动。 */
@@ -548,12 +599,12 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
 
     /**
      * 选中分级后的**标签回显**（立即生效，先写单一真源；列表重算留给 [commitRatingFilter]）。
-     * 与 [previewSortMode] 同理：重算不能在菜单收回动画途中写回。
+     * 与 [previewSort] 同理：重算不能在菜单收回动画途中写回。
      */
     fun previewRatingFilter(value: String) {
         if (value != ratingFilter) {
             ratingFilter = value
-            // 同 [previewSortMode]：作废在途重算，别让旧筛选/排序结果盖回标签。
+            // 同 [previewSort]：作废在途重算，别让旧筛选/排序结果盖回标签。
             generation++
             _uiState.update { it.copy(ratingFilter = value) }
         }
@@ -651,51 +702,29 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
 
     /* ---------- 状态计算 ---------- */
 
-    /**
-     * 请求一次重算：**输入字段变了就调它**（见 [generation] 处的不变式）。
-     *
-     * 计算体跑在 [Dispatchers.Default] 而非 `Dispatchers.Main.immediate`（`viewModelScope` 默认）。
-     * 全库 filter/排序/分桶跑在主线程上会被这些高频路径触发：搜索逐键、DB 每次变化、以及
-     * 每个扫描进度 tick —— 库越大越卡，扫描/搜索时掉帧。
-     */
+    /** 请求一次重算：**输入字段变了就调它**（见 [generation] 处的不变式）。 */
     private fun recompute() {
         val gen = ++generation
-        viewModelScope.launch(Dispatchers.Default) {
-            val next = try {
-                computeState()
-            } catch (t: Throwable) {
-                if (t is CancellationException) throw t
-                // 单条坏数据不应导致崩溃循环：记录后沿用上一次的界面状态。
-                android.util.Log.e("IwaraManager", "recompute failed", t)
-                return@launch
-            }
-            // 只有最新一代允许写回：乱序完成不能让界面回退到旧列表。
-            //   代数判断与写回缩进一次 update（CAS）：期间 setQuery 若改了词并递增代，
-            //   重试时该判断会读到新代并原样保留当前状态，刚敲的词不会被旧快照盖掉。
-            _uiState.update { current -> if (gen == generation) next else current }
-        }
+        // 只留最新一代；同代合并，单一后台 worker 串行消费（见 recomputeSignal）。
+        recomputeSignal.value = gen
     }
 
-    /** 纯计算：读当前字段产出下一份 [UiState]。由 [recompute] 丢到后台线程调用。 */
+    /** 纯计算：读当前字段产出下一份 [UiState]。由后台 worker 调用。 */
     private fun computeState(): UiState {
         val buckets = buckets()
         val filtered = buildFiltered()
         // 分类视图的桶列表也响应搜索词（见 filterBucket）——
-        //   四个分类 tab 与「全部」视图共用同一份 query。分段标记必须跟着过滤后的列表走，
+        //   分类 tab 与「视频」视图共用同一份 query。分段标记必须跟着过滤后的列表走，
         //   否则滚动条下标与可见列表错位；activeFilterFor 仍用全量 authors（按 id 找当前筛选）。
-        val folders = filterBucket(buckets.folders, query) { it.name }
         val authors = filterBucket(buckets.authors, query) { it.name }
-        val times = filterBucket(buckets.times, query) { it.label }
         val tagBuckets = filterBucket(buckets.tagBuckets, query) { it.name }
         return UiState(
             videos = filtered.first,
-            folders = folders,
             authors = authors,
-            timeBuckets = times,
             tags = tagBuckets,
             mode = mode,
-            activeFilter = activeFilterFor(authors, times),
-            sortMode = sortMode,
+            activeFilter = activeFilterFor(authors),
+            sort = sort,
             showTags = showTags,
             query = query,
             ratingFilter = ratingFilter,
@@ -704,43 +733,29 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
             hiddenByFilter = filtered.second,
             selectedTags = selectedTagIds,
             // 分段标记随 UiState 在后台线程算（见 UiState 字段注释）。
-            videoMarkers = buildMarkers(filtered.first) { videoSection(it, sortMode) },
-            folderMarkers = buildMarkers(folders) { bucketSection(it.name, it.count, sortMode) },
-            authorMarkers = buildMarkers(authors) { bucketSection(it.name, it.count, sortMode) },
-            timeMarkers = buildMarkers(times) { timeBucketSection(it, sortMode) }
+            videoMarkers = buildMarkers(filtered.first) { videoSection(it, sort) },
+            authorMarkers = buildMarkers(authors) { bucketSection(it.name, it.count, it.likes, sort) }
         )
     }
 
-    /** 当前筛选条件的展示文案（选中作者 / 时间桶 / 标签 / 文件夹四选一）。 */
-    private fun activeFilterFor(
-        authors: List<AuthorBucket>,
-        times: List<TimeBucket>
-    ): ActiveFilter? = when {
+    /** 当前筛选条件的展示文案（选中作者 / 标签 / 文件夹）。 */
+    private fun activeFilterFor(authors: List<AuthorBucket>): ActiveFilter? = when {
         selectedAuthorId != null -> {
             val a = authors.find { it.id == selectedAuthorId }
-            ActiveFilter(a?.name ?: tr("作者", "Author"), LibraryMode.AUTHOR)
-        }
-        selectedTime != null -> {
-            // 从本次重算的时间桶里取同 key 的新标签：切语言后旧 TimeBucket 仍带旧语言文案。
-            val t = selectedTime!!
-            ActiveFilter(times.find { it.key == t.key }?.label ?: t.label, LibraryMode.TIME)
+            ActiveFilter(a?.name ?: tr("作者", "Author"))
         }
         // 多标签：多个 tag 拼成一条 chip 文案（清除时去掉全部 tag 条件）
-        selectedTagIds.isNotEmpty() -> ActiveFilter(
-            selectedTagIds.joinToString(" + "),
-            LibraryMode.TAG
-        )
+        selectedTagIds.isNotEmpty() -> ActiveFilter(selectedTagIds.joinToString(" + "))
         selectedFolder != null -> ActiveFilter(
-            selectedFolder.takeIf { it != ROOT_FOLDER_KEY } ?: tr("（根目录）", "(Root)"),
-            LibraryMode.FOLDER
+            selectedFolder.takeIf { it != ROOT_FOLDER_KEY } ?: tr("（根目录）", "(Root)")
         )
         else -> null
     }
 
     /**
-     * 四个分类桶（作者 / 时间 / 文件夹 / 标签）的**记忆化快照**。
+     * 分类桶（作者 / 标签）的**记忆化快照**。
      *
-     * 这四个计算**只依赖 `rawVideos` + `rawTags` + `sortMode` + 界面语言**，与搜索词和各类筛选
+     * 这两个计算**只依赖 `rawVideos` + `rawTags` + `sort` + 界面语言**，与搜索词和各类筛选
      * **完全无关**，但每敲一个键、每次 DB 变化、每次切换筛选都会把它们连同 `rawVideos` 的
      * 多次遍历一起重算一遍。这里按"输入换没换"缓存：失效判据用**引用相等**
      * （两个列表都是 DAO 整体替换的，`===` 就够，不需要 O(n) 的 equals）。
@@ -748,15 +763,13 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
     private class BucketSnapshot(
         val videos: List<VideoEntity>,
         val tags: List<TagEntity>,
-        val sort: SortMode,
+        val sort: SortState,
         /**
          * **解析后的语言**（[AppLanguage.isEnglish]），不是 LanguageMode：
          * SYSTEM 模式下设备语言变化时 mode 仍是 SYSTEM，只比 mode 会让快照带着旧语言存活整个会话。
          */
         val english: Boolean,
         val authors: List<AuthorBucket>,
-        val times: List<TimeBucket>,
-        val folders: List<FolderBucket>,
         val tagBuckets: List<TagBucket>
     )
 
@@ -769,7 +782,7 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         if (cached != null &&
             cached.videos === rawVideos &&
             cached.tags === rawTags &&
-            cached.sort == sortMode &&
+            cached.sort == sort &&
             cached.english == AppLanguage.isEnglish
         ) {
             return cached
@@ -777,11 +790,9 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         return BucketSnapshot(
             videos = rawVideos,
             tags = rawTags,
-            sort = sortMode,
+            sort = sort,
             english = AppLanguage.isEnglish,
             authors = buildAuthors(),
-            times = buildTimeBuckets(),
-            folders = buildFolders(),
             tagBuckets = buildTagBuckets()
         ).also { bucketSnapshot = it }
     }
@@ -802,13 +813,6 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
             list = list.filter { v -> wanted.all { hasTag(v, it) } }
         }
         selectedFolder?.let { k -> list = list.filter { topFolderKey(it) == k } }
-        selectedTime?.let { b ->
-            list = if (b.key == TIME_UNKNOWN_KEY) {
-                list.filter { it.createdAt == null }
-            } else {
-                list.filter { v -> v.createdAt != null && v.createdAt in b.startEpochMs until b.endEpochMs }
-            }
-        }
         // 分级筛选：「默认 R18」开启时强制 ecchi；未匹配/未知分级的本地视频按 R18 归类。
         val ratingWanted = effectiveRatingFilter()
         if (ratingWanted != "all") {
@@ -833,25 +837,12 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         // 「被藏掉的条数」按**原始库 → 最终列表**的总差值算：搜索词 / 分类筛选 / 隐藏未匹配 /
         //   全局筛选器任何一层藏掉的都计入（见 hiddenByFilterCount），空态才不会把"搜索无结果"
         //   误显示成"库里还没有视频，请导入"。
-        return VideoSorter.sortVideos(list, sortMode) to hiddenByFilterCount(rawCount, list.size)
+        return VideoSorter.sortVideos(list, sort) to hiddenByFilterCount(rawCount, list.size)
     }
 
-    /** 取相对路径的第一段作为顶级文件夹，用于文件夹分类；根目录视频归入 ROOT_FOLDER_KEY。 */
+    /** 取相对路径的第一段作为顶级文件夹，用于文件夹筛选；根目录视频归入 ROOT_FOLDER_KEY。 */
     private fun topFolderKey(v: VideoEntity): String =
         v.relPath?.substringBefore('/')?.takeIf { it.isNotBlank() } ?: ROOT_FOLDER_KEY
-
-    /** 文件夹分类：按顶级文件夹分组。 */
-    private fun buildFolders(): List<FolderBucket> {
-        val buckets = rawVideos.groupBy { topFolderKey(it) }
-            .map { (k, vs) ->
-                FolderBucket(
-                    key = k,
-                    name = k.takeIf { it != ROOT_FOLDER_KEY } ?: tr("（根目录）", "(Root)"),
-                    count = vs.size
-                )
-            }
-        return VideoSorter.sortFolderBuckets(buckets, sortMode)
-    }
 
     /**
      * 作者分组：**未匹配到 iwara**（无 authorId）的本地视频也入组，统一归到「未指定」。
@@ -865,10 +856,11 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
                     id = key,
                     name = if (key == UNKNOWN_AUTHOR_KEY) UNKNOWN_AUTHOR_NAME
                     else vs.firstNotNullOfOrNull { v -> v.author?.takeIf { it.isNotBlank() } } ?: key,
-                    count = vs.size
+                    count = vs.size,
+                    likes = vs.sumOf { (it.likeCount ?: 0).toLong() }
                 )
             }
-        return VideoSorter.sortAuthorBuckets(list, sortMode)
+        return VideoSorter.sortAuthorBuckets(list, sort)
     }
 
     /** 分级的**生效值**：默认 R18 开启时恒为 ecchi，否则用手选值。 */
@@ -915,8 +907,9 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
     }
 
     private fun buildTagBuckets(): List<TagBucket> {
-        // 单次遍历统计各标签出现次数，避免 O(标签 × 视频) 的重复拆分拖慢主线程（点击分类卡顿的主因）。
+        // 单次遍历统计各标签出现次数与点赞总数，避免 O(标签 × 视频) 的重复拆分拖慢主线程（点击分类卡顿的主因）。
         val counts = HashMap<String, Int>()
+        val likes = HashMap<String, Long>()
         // 同一趟遍历顺手收「本地出现过的标签名」（按小写去重、保留原样大小写）——
         //   全局筛选面板「标签·精确」的联想候选要用它，这样零额外开销（见 [localTagNames]）。
         val names = HashMap<String, String>()
@@ -926,6 +919,7 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
                 if (raw.isBlank()) continue
                 val key = raw.lowercase()
                 counts[key] = (counts[key] ?: 0) + 1
+                likes[key] = (likes[key] ?: 0L) + (v.likeCount ?: 0).toLong()
                 names.putIfAbsent(key, raw.trim())
             }
         }
@@ -933,45 +927,10 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         val sorted = names.values.sortedBy { it.lowercase() }
         if (sorted != _localTagNames.value) _localTagNames.value = sorted
         val list = rawTags.map { t ->
-            TagBucket(t.id, t.name, counts[t.id.lowercase()] ?: 0)
+            val key = t.id.lowercase()
+            TagBucket(t.id, t.name, counts[key] ?: 0, likes[key] ?: 0L)
         }
-        return VideoSorter.sortTagBuckets(list, sortMode)
-    }
-
-    private fun buildTimeBuckets(): List<TimeBucket> {
-        val zone = ZoneId.systemDefault()
-        val withDate = rawVideos.filter { it.createdAt != null }
-        val dated = withDate.groupBy { v ->
-            YearMonth.from(Instant.ofEpochMilli(v.createdAt!!).atZone(zone))
-        }.map { (ym, vs) ->
-            val start = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            TimeBucket(
-                key = ym.toString(),
-                label = tr(
-                    "${ym.year}年${ym.monthValue}月",
-                    DateTimeFormatter.ofPattern("MMM yyyy", AppLanguage.locale).format(ym)
-                ),
-                startEpochMs = start,
-                endEpochMs = end,
-                count = vs.size
-            )
-        }
-
-        val unknownCount = rawVideos.count { it.createdAt == null }
-        val unknown = if (unknownCount > 0) {
-            listOf(
-                TimeBucket(
-                    key = TIME_UNKNOWN_KEY,
-                    label = tr("未识别时间", "Unknown date"),
-                    startEpochMs = 0,
-                    endEpochMs = 0,
-                    count = unknownCount
-                )
-            )
-        } else emptyList()
-
-        return VideoSorter.sortTimeBuckets(dated, unknown, sortMode)
+        return VideoSorter.sortTagBuckets(list, sort)
     }
 
     private fun hasTag(v: VideoEntity, tag: String): Boolean =
@@ -984,7 +943,6 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         /** 播放页「相关推荐」本地部分的最大条数。 */
         private const val RELATED_VIDEO_MAX = 12
 
-        private const val TIME_UNKNOWN_KEY = "__unknown__"
         private const val ROOT_FOLDER_KEY = "__root__"
 
         /** 无 authorId（未匹配到 iwara）的本地视频统一归到这个分组键。 */
@@ -993,6 +951,23 @@ class VideoViewModel(private val app: IwaraApp) : ViewModel() {
         /** 上面那个分组的显示名（随界面语言变化，供 UI 与单测读取）。 */
         val UNKNOWN_AUTHOR_NAME: String get() = tr("未指定", "Unspecified")
     }
+}
+
+/** [VideoViewModel] 从 Room 整表推送里先算好的折组结果（纯计算，可放到 Default 线程）。 */
+private class PreparedLocalRows(
+    val collapsed: List<VideoEntity>,
+    val sources: Map<String, List<VideoEntity>>,
+    val iwaraIds: Set<String>
+)
+
+private fun prepareLocalRows(rows: List<VideoEntity>): PreparedLocalRows {
+    val groups = groupLocalSources(rows)
+    val collapsed = groups.map { it.primary }
+    return PreparedLocalRows(
+        collapsed = collapsed,
+        sources = groups.associate { it.key to it.sources },
+        iwaraIds = collapsed.mapNotNull { v -> v.iwaraId?.takeIf { id -> id.isNotBlank() } }.toSet()
+    )
 }
 
 /**

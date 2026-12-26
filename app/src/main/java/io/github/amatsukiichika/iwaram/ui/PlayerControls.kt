@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -40,7 +41,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -577,7 +578,7 @@ private fun MenuChip(
             modifier = Modifier
                 .widthIn(max = 92.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .clickable(enabled = enabled) {
+                .pressClickable(enabled = enabled) {
                     menuOpen = true
                     onInteract()
                 }

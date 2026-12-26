@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.shape.CircleShape
@@ -25,9 +26,9 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -156,7 +157,6 @@ private fun FavoriteVideosGrid(cvm: IwaraClientViewModel, actions: IwaraNavActio
         emptyHint = tr("还没有收藏的视频", "No favorite videos yet"),
         // 全局筛选器也管到这里（"全局"= 所有内容列表，不只是首页那几个分段）。
         globalFilter = ::videoKeys,
-        entranceKey = "favVideos",
         itemKey = { it.id.orEmpty().ifEmpty { it.hashCode().toString() } },
     ) { video ->
         OnlineVideoCard(video, actions)
@@ -179,10 +179,11 @@ private fun FavoriteImagesGrid(cvm: IwaraClientViewModel, actions: IwaraNavActio
         error = state.error,
         onLoadMore = { cvm.loadMoreFavoriteImages() },
         onRetry = { cvm.loadMoreFavoriteImages(force = true) },
-        columns = GridCells.Adaptive(120.dp),
+        // 与骨架一致：固定三列（收藏图片同样用紧凑图卡）。
+        columns = GridCells.Fixed(3),
         emptyHint = tr("还没有收藏的图片", "No favorite images yet"),
         globalFilter = ::imageKeys,
-        entranceKey = "favImages",
+        skeletonKind = FeedSkeletonKind.IMAGE,
         itemKey = { it.id.orEmpty().ifEmpty { it.hashCode().toString() } },
     ) { image ->
         ImageCardOnline(
@@ -415,8 +416,17 @@ private fun DownloadHistoryList(cvm: IwaraClientViewModel, modifier: Modifier = 
     // 历史加载挪出组合期（在组合期同步读 SharedPreferences+Gson 会在滚动/进入时卡顿）。
     // prefs+gson 读取极快，加载中的空窗显示既有"还没有下载记录"占位，肉眼不可见。
     var history by remember { mutableStateOf(emptyList<DownloadHistoryEntry>()) }
+    var historyLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         history = withContext(Dispatchers.IO) { repo.loadDownloadHistory() }
+        historyLoaded = true
+    }
+    if (!historyLoaded) {
+        // 14 行同构占位：铺满整屏并多出一截。
+        SkeletonColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), spacing = 10.dp) {
+            repeat(14) { SkeletonDownloadRow() }
+        }
+        return
     }
     if (history.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.Center) {
@@ -432,7 +442,8 @@ private fun DownloadHistoryList(cvm: IwaraClientViewModel, modifier: Modifier = 
             contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(history, key = { it.videoId + it.time }) { entry ->
+            itemsIndexed(history, key = { _, entry -> entry.videoId + entry.time }) { index, entry ->
+                SkeletonRevealItem(key = "download:${entry.videoId}:${entry.time}", row = index) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -578,6 +589,7 @@ private fun DownloadHistoryList(cvm: IwaraClientViewModel, modifier: Modifier = 
                         }
                     }
                 }
+                }
             }
         }
         FastScrollbarBasic(
@@ -699,8 +711,9 @@ fun FollowingOverlay(cvm: IwaraClientViewModel, actions: IwaraNavActions, onClos
         Box(Modifier.weight(1f)) {
             when {
                 loading && accounts.isEmpty() -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                    // 12 行同构账号占位：铺满整屏并多出一截。
+                    SkeletonColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), spacing = 8.dp) {
+                        repeat(12) { SkeletonAccountRow() }
                     }
                 }
                 error != null && accounts.isEmpty() -> {
@@ -733,52 +746,18 @@ fun FollowingOverlay(cvm: IwaraClientViewModel, actions: IwaraNavActions, onClos
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(
+                            itemsIndexed(
                                 accounts,
-                                key = { it.id ?: it.username ?: it.name ?: it.hashCode().toString() }
-                            ) { account ->
-                                Card(Modifier.fillMaxWidth()) {
-                                    Row(
-                                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val avatar = IwaraClient.avatarUrl(account.avatar)
-                                        if (avatar != null) {
-                                            AsyncImage(
-                                                model = avatar,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(40.dp).clip(CircleShape),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        } else {
-                                            Icon(
-                                                Icons.Filled.Person,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(40.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Spacer(Modifier.size(12.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                account.name ?: account.username ?: tr("未知用户", "Unknown user"),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            account.username?.let { username ->
-                                                Text(
-                                                    "@$username",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        account.username?.let { username ->
-                                            TextButton(onClick = { actions.openAccountProfile(account) }) { Text(tr("主页", "Profile")) }
-                                        }
-                                    }
+                                key = { _, account -> account.id ?: account.username ?: account.name ?: account.hashCode().toString() }
+                            ) { index, account ->
+                                SkeletonRevealItem(
+                                    key = "following:${account.id ?: account.username ?: account.name}",
+                                    row = index
+                                ) {
+                                    AccountListRow(
+                                        account = account,
+                                        onOpen = { actions.openAccountProfile(account) }
+                                    )
                                 }
                             }
                         }

@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,7 +26,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,7 +75,9 @@ fun WatchHistoryOverlay(actions: IwaraNavActions, onClose: () -> Unit) {
     val context = LocalContext.current
     val repo = LocalAppRepository.current
     val scope = rememberCoroutineScope()
-    val entries by repo.observeWatchHistory().collectAsStateWithLifecycle(initialValue = emptyList())
+    val entriesState by repo.observeWatchHistory().collectAsStateWithLifecycle(initialValue = null)
+    val entries = entriesState.orEmpty()
+    val historyLoaded = entriesState != null
     // 列表消费端订阅防抖视图。
     val filter by GlobalFilterHolder.listState.collectAsStateWithLifecycle()
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -116,7 +120,13 @@ fun WatchHistoryOverlay(actions: IwaraNavActions, onClose: () -> Unit) {
                 }
             }
         )
-        if (filtered.isEmpty()) {
+        if (!historyLoaded) {
+            // 首屏骨架：本地历史异步读出前先铺 10 行同构占位（铺满整屏并多出一截），避免先闪一下「还没有观看记录」。
+            SkeletonColumn(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
+                spacing = 0.dp
+            ) { repeat(10) { SkeletonHistoryRow() } }
+        } else if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     if (entries.isEmpty()) tr("还没有观看记录", "No watch history yet") else tr("没有符合筛选的记录", "No entries match the filters"),
@@ -125,6 +135,7 @@ fun WatchHistoryOverlay(actions: IwaraNavActions, onClose: () -> Unit) {
                 )
             }
         } else {
+            var groupStart = 0
             LazyColumn(Modifier.fillMaxSize()) {
                 grouped.forEach { (label, items) ->
                     item(key = "header_$label") {
@@ -134,7 +145,8 @@ fun WatchHistoryOverlay(actions: IwaraNavActions, onClose: () -> Unit) {
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
-                    items(items, key = { it.videoKey }) { entry ->
+                    itemsIndexed(items, key = { _, entry -> entry.videoKey }) { index, entry ->
+                        SkeletonRevealItem(key = "history:${entry.videoKey}", row = groupStart + index) {
                         HistoryRow(
                             entry = entry,
                             editing = editingMode,
@@ -144,22 +156,21 @@ fun WatchHistoryOverlay(actions: IwaraNavActions, onClose: () -> Unit) {
                             },
                             onDelete = { scope.launch { repo.deleteWatchHistory(entry.id) } }
                         )
+                        }
                     }
+                    groupStart += items.size
                 }
             }
         }
     }
 
-    // 清空确认：公用自绘弹窗 AppDialog（M3 AlertDialog 在本项目非浮窗 dialog 主题下
-    // 出现会"上跳"，一律不用）。
+    // 清空确认：统一居中弹窗，条数直接写进标题。
     AppDialog(
         visible = showClearConfirm,
         onDismiss = { showClearConfirm = false },
-        title = tr("清空观看历史？", "Clear watch history?"),
-        text = tr(
-            "将删除全部 ${entries.size} 条观看记录，此操作不可撤销。",
-            "This deletes all ${entries.size} watch history entries and cannot be undone."
-        ),
+        title = tr("清空 ${entries.size} 条观看历史？", "Clear ${entries.size} watch history entries?"),
+        icon = Icons.Filled.Delete,
+        iconTint = MaterialTheme.colorScheme.error,
         confirmText = tr("清空", "Clear"),
         onConfirm = {
             showClearConfirm = false
@@ -190,7 +201,7 @@ private fun HistoryRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -202,6 +213,7 @@ private fun HistoryRow(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             if (entry.thumbnail != null) {
+                var coverLoaded by remember(entry.thumbnail) { mutableStateOf(false) }
                 AsyncImage(
                     // 与网格卡片同款：显式关 crossfade（列表快速滑动掉帧来源）
                     model = ImageRequest.Builder(LocalContext.current)
@@ -210,8 +222,12 @@ private fun HistoryRow(
                         .build(),
                     contentDescription = entry.title,
                     modifier = Modifier.matchParentSize(),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { coverLoaded = true },
+                    onError = { coverLoaded = true }
                 )
+                // 缩略图到达前占同尺寸骨架块（与视频卡封面一致）。
+                if (!coverLoaded) SkeletonBox(Modifier.matchParentSize(), RoundedCornerShape(8.dp))
             }
             // 时长角标（右下角）：看完显示「已看完」，否则「当前 / 总时长」
             Text(
@@ -240,7 +256,8 @@ private fun HistoryRow(
             Text(
                 entry.title,
                 style = MaterialTheme.typography.bodyLarge,
-                maxLines = 2,
+                // 单行：整行高度固定由左侧缩略图决定（与骨架行等高，替换时不跳位）。
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
@@ -274,11 +291,11 @@ private fun HistoryRow(
             Box(
                 Modifier
                     .size(36.dp)
+                    .pressClickable { onDelete() }
                     .background(
                         MaterialTheme.colorScheme.errorContainer,
                         CircleShape
-                    )
-                    .clickable { onDelete() },
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

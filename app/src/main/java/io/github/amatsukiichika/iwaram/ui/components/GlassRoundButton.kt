@@ -2,8 +2,6 @@ package io.github.amatsukiichika.iwaram.ui.components
 
 import android.os.Build
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -125,12 +123,12 @@ fun GlassRoundButton(
         )
     Box(
         modifier = modifier
-            .then(circle)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClickLabel = contentDescription
-            ) { onClick() },
+            // 按下空间形变放在圆底外层：整枚圆钮（含玻璃底）一起被压低、按位置微倾。
+            .pressClickable(
+                onClickLabel = contentDescription,
+                onClick = onClick
+            )
+            .then(circle),
         contentAlignment = Alignment.Center
     ) {
         Icon(

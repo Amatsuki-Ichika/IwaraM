@@ -44,6 +44,16 @@ class BackVelocityTracker {
     /** 松手速度（进度/秒）。只喂过一个事件（没实际拖动）或从未喂过时为 0。 */
     fun velocity(): Float = smoothed
 
+    /**
+     * 松手时刻 [nowNanos] 的速度：距最后一个事件超过 [MAX_GAP_NANOS] 说明用户早就停住手了，
+     * 不能拿旧样本的残速把页面"甩"出去（否则停顿后松手的手感会和直接松手完全不一样）→ 返回 0。
+     */
+    fun velocityAt(nowNanos: Long): Float {
+        if (!hasLast) return 0f
+        val gap = nowNanos - lastTimeNanos
+        return if (gap > MAX_GAP_NANOS) 0f else smoothed
+    }
+
     /** 手势取消/重新开始：清空历史，从零起算。 */
     fun reset() {
         lastProgress = 0f

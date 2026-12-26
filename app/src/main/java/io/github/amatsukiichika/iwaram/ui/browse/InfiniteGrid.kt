@@ -1,8 +1,11 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +25,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -52,27 +56,15 @@ import io.github.amatsukiichika.iwaram.ui.components.rememberGlassScrollBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/* ---------- 信息流通用组件：无限网格 + 入场动画 ---------- */
 /**
- * 入场动画"已看过"标记（key = "网格key:条目id"）。进程级普通集合（非 Compose state）：
- * 以【条目】为粒度——没看过的内容（首屏、翻页新加载、刷新后新出现的视频）第一次
- * 出现时播入场动画；看过的（滚动回看/切 tab 划回/同 id 刷新）直接显示、不重播不重建。
- * [resetEntrancePlayed] 在离开应用（onStop）时清空：回到 app 后重新按"没看过"判定。
- */
-private val seenItemKeys = mutableSetOf<String>()
-
-/** 离开应用（MainActivity.onStop 调用）时重置入场动画标记。 */
-fun resetEntrancePlayed() {
-    seenItemKeys.clear()
-}
-
-/** 无限滚动网格：滚动接近底部自动 [onLoadMore]，带加载/错误/空态。columns 用 GridCells.Fixed(2) 与管理器一致。
- *  [entranceKey] 非空时，该网格的卡片入场动画只在内容首次出现时播放一次。
- *  [itemKey] **必填**：既是 Lazy 网格的 `key`，也是入场动画的判定键。
+ * 无限滚动网格：滚动接近底部自动 [onLoadMore]，带加载/错误/空态。columns 用 GridCells.Fixed(2) 与管理器一致。
+ * 加载中先铺与真实卡片逐槽等高的骨架（首屏整屏 / 翻页底部追加）；数据到达后原位替换为真实内容，
+ * 文字随数据立即出现、封面与头像等图片各自先占骨架块、加载好后淡入替换。
+ *  [itemKey] **必填**：既是 Lazy 网格的 `key`，也是条目身份判定键。
  *  必须把它作为 `key` 传给 [itemsIndexed]：否则下拉刷新在头部插入新条目时 Compose 无法识别条目身份，
  *  会把整个可见网格当成"全变了"重建，Coil 图片请求也被重新驱动。
- *  也不给「内容哈希」这类默认值：数据一变（例如点赞数刷新）key 就变，会连带重建入场动画的组合组、
- *  让一批卡片重播淡入，所以强制调用方显式给稳定 id。 */
+ *  也不给「内容哈希」这类默认值：数据一变（例如点赞数刷新）key 就变，会连带重建组合组、
+ *  让一批卡片重播动画，所以强制调用方显式给稳定 id。 */
 @Composable
 fun <T> InfiniteGrid(
     items: List<T>,
@@ -97,7 +89,6 @@ fun <T> InfiniteGrid(
      * 取键统一用 data 里的 `::videoKeys` / `::imageKeys` / `::postKeys`（见 GlobalFilter.kt）。
      */
     globalFilter: ((T) -> Pair<String, List<String>?>)? = null,
-    entranceKey: String? = null,
     /**
      * **空态**下追加的自定义内容（跟在空态文案后面、`继续加载` 之前）。
      * 目前只有搜索结果在用 —— 结果为空时要说清"当前有几条筛选在起作用"，
@@ -115,6 +106,11 @@ fun <T> InfiniteGrid(
      * 卡片就再也不会"从顶栏底下穿过"了。
      */
     topPadding: Dp = 0.dp,
+    /**
+     * 骨架屏形态（视频 / 图片 / 帖子）：首屏加载时铺同构骨架；翻页加载时在底部追加对应数量的
+     * 同构骨架卡代替转圈。默认视频卡。
+     */
+    skeletonKind: FeedSkeletonKind = FeedSkeletonKind.VIDEO,
     itemContent: @Composable (T) -> Unit
 ) {
     val gridState = state
@@ -130,6 +126,8 @@ fun <T> InfiniteGrid(
     val hiddenByFilter = items.size - shown.size
     // 唯一化后的 key 列表：与 items 结构相等则复用（内容没变不重算）。
     val lazyKeys = remember(shown) { uniqueLazyKeys(shown, itemKey) }
+    // ---- 首屏骨架：只在「首屏为空且加载中」显示；已有内容刷新 / 翻页时保留旧内容 ----
+    val firstLoading = shown.isEmpty() && loading && error == null
     val shouldLoadMore by remember(shown.size, loading, endReached) {
         derivedStateOf {
             if (shown.isEmpty() || loading || endReached) return@derivedStateOf false
@@ -154,6 +152,10 @@ fun <T> InfiniteGrid(
     // 同一个判据喂两处：本页顶栏那条冻结门 + 宿主的整屏录制门（MainActivity）。
     val scrolling: () -> Boolean = { gridState.isScrollInProgress || scrollbarDragging }
     ReportMainContentScrollActivity(scrolling)
+    SkeletonShimmerHost(
+        Modifier.fillMaxSize(),
+        enabled = loading && shown.isNotEmpty() && error == null
+    ) {
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = columns,
@@ -170,22 +172,20 @@ fun <T> InfiniteGrid(
         ) {
             // 声明 contentType —— 内容条目与通栏状态条（加载/错误/空态）
             //   不再共享复用槽，LazyGrid 的槽位复用更准（重拉时状态条不会顶掉卡片槽）。
-            itemsIndexed(shown, key = { index, _ -> lazyKeys[index] }, contentType = { _, _ -> "content" }) { index, item ->
-                val key = entranceKey
-                if (key == null) {
-                    itemContent(item)
-                } else {
-                    // 按条目定格：没看过的条目播入场动画（渲染后标记），看过的直接显示。
-                    val seenKey = "$key:${lazyKeys[index]}"
-                    val animateThisSlot = remember(seenKey) { !seenItemKeys.contains(seenKey) }
-                    if (animateThisSlot) {
-                        Entrance(seenKey, index) { itemContent(item) }
-                    } else {
-                        itemContent(item)
-                    }
+            itemsIndexed(shown, key = { index, _ -> lazyKeys[index] }, contentType = { _, _ -> "content" }) { _, item ->
+                itemContent(item)
+            }
+            // 翻页加载占位：底部追加同构骨架卡（视频 2 / 图片 3 / 帖子 1），代替转圈。
+            if (loading && shown.isNotEmpty()) {
+                items(
+                    count = skeletonKind.footerCount,
+                    key = { "__skeleton_footer_$it" },
+                    contentType = { "skeleton" }
+                ) {
+                    skeletonKind.SkeletonCard(Modifier.fillMaxWidth())
                 }
             }
-            if (loading) {
+            if (loading && shown.isEmpty() && !firstLoading) {
                 item(contentType = "status", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), Alignment.Center) {
                         CircularProgressIndicator()
@@ -264,6 +264,14 @@ fun <T> InfiniteGrid(
                 }
             }
         }
+        // 首屏骨架：与真实网格同边距、同间距、同卡片尺寸；数据到达即原位替换为真实卡片（无缝衔接）。
+        if (firstLoading) {
+            SkeletonFeedGrid(
+                kind = skeletonKind,
+                topPadding = topPadding,
+                bottomPadding = bottomPadding
+            )
+        }
         // 信息流无分类：连续比例滚动条 + 回到顶部
         // 轨道顶部落在悬浮顶栏下沿：外层 fillMaxHeight 决定命中/绘制区域高度，
         //   padding 再把可见可拖的区域整体下移 topPadding（页面下发），滚动条不会穿进顶栏。
@@ -287,22 +295,6 @@ fun <T> InfiniteGrid(
             backdrop = viewBackdrop
         )
     }
+    }
 }
 
-/** 网格卡片入场：渐入 + 上浮，按序错峰（最多 8 档），克制不抢戏。
- *  渲染后（SideEffect）把该条目的 [seenKey] 标记为已看过。 */
-@Composable
-private fun Entrance(seenKey: String, index: Int, content: @Composable () -> Unit) {
-    SideEffect { seenItemKeys.add(seenKey) }
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay((index % 8) * 30L)
-        progress.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
-    }
-    Box(
-        Modifier.graphicsLayer {
-            alpha = progress.value
-            translationY = (1f - progress.value) * 24f
-        }
-    ) { content() }
-}

@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -61,6 +62,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -124,13 +126,13 @@ private class AnchorMenuPositionProvider(
  *   贴边距、内部滚动，菜单整块永不越出窗口。
  * - 打开是一段弹簧形变（曲线见 [AnchorMenuMotion]）：菜单面从触发区矩形长成卡片，
  *   底色从透明淡入，圆角稍后才收到 16dp；菜单内容铺满卡片并随菜单面整体缩放，只对
- *   内容做模糊；触发区副本自带按钮本身的形状与底色，缩小淡出，被菜单面吸收；前
- *   190ms 菜单面本身再叠一层整面动态模糊。不再有 3D 倾角。
+ *   内容做模糊；触发区副本自带按钮本身的形状与底色，缩小淡出，被菜单面吸收；菜单面
+ *   本身的动态模糊按弹簧进度速度换算，快速伸展时出现、慢下来清掉。不再有 3D 倾角。
  * - 收起按空间顺序倒放展开（[AnchorMenuMotion.closeFrame]），并把目标/源头的特效对调：
- *   菜单面作为源头收缩、淡出、整面渐糊退回触发区；按钮副本作为目标带着弹簧过冲回弹与
- *   动态模糊脉冲从吸入口弹回原位。时间曲线沿用展开的正向弹簧曲线（先快后慢），放慢到
- *   与展开等长。落点在第一帧锁定（选中选项后按钮换宽，菜单仍缩回新按钮），整段收起
- *   不中途换目标，时长与曲线不随选项改变。
+ *   菜单面作为源头收缩、淡出、快速收缩时带速度模糊退回触发区；按钮副本作为目标带着弹簧
+ *   过冲回弹与速度模糊从吸入口弹回原位。时间曲线沿用展开的正向弹簧曲线（先快后慢），放慢到
+ *   与展开等长。落点逐帧跟随触发按钮的实测矩形（流焦过渡里标签平滑变宽时，菜单与副本一起
+ *   缩回到变宽后的新按钮），时长与曲线不随选项改变。
  * - 真实触发按钮的显隐由这里调度（[onTriggerVisibleChange]）：副本画出后按钮才让位，
  *   收起落定后同一帧停画副本、恢复真实按钮，弹窗窗口保持透明两帧再移除，避免两个
  *   半透明控件叠在一起变亮，也避开窗口移除与宿主绘制的帧级竞态。
@@ -201,8 +203,6 @@ fun AnchorMenu(
     // 那个坐标从 0 开始，直接拿去减锚点会把形变起点推到屏幕右外侧。
     var popupOrigin by remember { mutableStateOf<IntOffset?>(null) }
     var frame by remember { mutableStateOf<AnchorMenuFrame?>(null) }
-    // 收起第一帧锁定的落点布局（触发区/卡片矩形）：整段收起只认它，副本也按它定位。
-    var closeLayout by remember { mutableStateOf<MenuLayout?>(null) }
     // 副本此刻是否由弹窗负责画。真实按钮与副本在同一位置同时出现会把半透明容器叠亮，
     // 交接必须落在同一帧：一边停画、另一边开画。
     var copyShown by remember { mutableStateOf(false) }
@@ -257,7 +257,6 @@ fun AnchorMenu(
     LaunchedEffect(expanded) {
         if (expanded) {
             openElapsed = 0f
-            closeLayout = null
             // 收起中途再次打开时副本已经在画，继续由弹窗负责；全新打开时它本来就是 false。
             // 等弹出层量出布局再起帧；这一等不占动画时钟。
             var target: MenuLayout? = latestLayout
@@ -289,7 +288,6 @@ fun AnchorMenu(
             openElapsed = 0f
             if (fromElapsed <= 0f) {
                 copyShown = false
-                closeLayout = null
                 if (triggerContent != null) currentOnTriggerVisibleChange?.invoke(true)
                 frame = null
                 contentSize = IntSize.Zero
@@ -299,38 +297,33 @@ fun AnchorMenu(
             if (initial == null) {
                 // 理论上弹层画过就一定有布局；兜底别让弹窗卡在半路。
                 copyShown = false
-                closeLayout = null
                 if (triggerContent != null) currentOnTriggerVisibleChange?.invoke(true)
                 frame = null
                 contentSize = IntSize.Zero
                 return@LaunchedEffect
             }
-            // 选中选项后触发按钮的标签/宽度要等下一次布局才写回 host 锚点，等一帧让
-            // 新落点量稳再锁，避免整段收起锁在旧宽度上。
+            // 选中选项后触发按钮的标签 / 宽度要等下一次布局才写回 host 锚点，等一帧再起收起。
             withFrameNanos { }
             val startNanos = withFrameNanos { it }
             var seconds = 0f
-            // 在收起第一帧锁定落点（触发区/卡片矩形）并整段只认这一份，避免中途换宽
-            // 让面板瞬移、忽快忽慢。不同选项共用同一条正向曲线与总时长。
+            // 落点逐帧取触发按钮的最新实测矩形：排序 chip 的标签宽度由流焦过渡在 235ms 内
+            // 平滑变宽，只锁第一帧会锁在旧宽度上（新文案被旧宽度裁掉、交接时才突然变宽）；
+            // 跟随实时矩形后菜单与副本一路缩回到变宽后的新按钮，曲线与总时长不变。
             val fallback: MenuLayout = initial
-            var lockedLayout: MenuLayout = fallback
-            var targetLocked = false
+            var liveLayout: MenuLayout = fallback
             while (seconds < AnchorMenuMotion.OPEN_SECONDS) {
                 seconds = (withFrameNanos { it } - startNanos).toFloat() / 1_000_000_000f
-                if (!targetLocked) {
-                    lockedLayout = latestLayout ?: fallback
-                    closeLayout = lockedLayout
-                    targetLocked = true
-                }
+                liveLayout = latestLayout ?: fallback
                 frame = AnchorMenuMotion.closeFrame(
                     seconds,
                     fromElapsed,
-                    lockedLayout.visualAnchor,
-                    lockedLayout.card
+                    liveLayout.visualAnchor,
+                    liveLayout.card
                 )
             }
             // 精确回到打开首帧的胶囊形态：副本与真实按钮完全重合后再交还。
-            frame = AnchorMenuMotion.openFrame(0f, lockedLayout.visualAnchor, lockedLayout.card)
+            val endLayout = latestLayout ?: liveLayout
+            frame = AnchorMenuMotion.openFrame(0f, endLayout.visualAnchor, endLayout.card)
             withFrameNanos { }
             // 同一帧里换人：弹窗停画副本、宿主开始画真实按钮。两者的容器都是 16% 主色，
             // 同时出现在同一位置会叠亮一截，末尾闪一下；单帧交接两边不会同时出现。
@@ -340,7 +333,6 @@ fun AnchorMenu(
             withFrameNanos { }
             withFrameNanos { }
             frame = null
-            closeLayout = null
             // 收起后清掉测量结果，下一次打开重新量。
             contentSize = IntSize.Zero
         }
@@ -413,10 +405,12 @@ fun AnchorMenu(
                         interactive = expanded && currentFrame.contentScale >= 0.99f,
                         content = content
                     )
-                    if (triggerContent != null && copyShown && currentFrame.copyAlpha > 0.01f) {
+                    // 副本常驻组合（透明阶段也保留）：触发按钮换文案时副本里的流焦过渡与真实按钮
+                    // 同帧起跑，收起动画一路量到的新宽度才和真实按钮一致；alpha = 0 时不可见。
+                    if (triggerContent != null && copyShown) {
                         TriggerCopy(
                             frame = currentFrame,
-                            anchor = closeLayout?.anchor ?: currentLayout.anchor,
+                            anchor = currentLayout.anchor,
                             upward = upward,
                             content = triggerContent
                         )
@@ -531,6 +525,10 @@ private fun TriggerCopy(
     val blurPad = 16.dp
     Box(
         Modifier
+            // 静止展开时副本透明（copyAlpha = 0）但仍在组合里（保留流焦文字状态，收起时与真实按钮同步变宽）；
+            //   Compose 命中测试不看 alpha，透明副本里仍可点的 chip 会拦住菜单项点击，所以不可见时压到菜单面
+            //   之下、出现后再回到最上层。
+            .zIndex(if (frame.copyAlpha > 0.01f) 1f else -1f)
             .offset(x = anchor.left.dp - blurPad, y = anchor.top.dp - blurPad)
             .size(anchor.width.dp + blurPad * 2, anchor.height.dp + blurPad * 2)
     ) {
@@ -576,8 +574,9 @@ private fun MenuColumn(
 }
 
 /**
- * 菜单条目（紧凑 32dp 行）：[selected] 显示主色 + ✓；[enabled]=false 时整行置灰不可点；
- * [textColor] 覆盖文字色（信息行灰字用）。字号沿用 M3 bodyLarge，只压空白。
+ * 菜单条目（紧凑 32dp 行）：[selected] 显示主色 + 右侧图标（默认 ✓；排序菜单传方向箭头）；
+ * [enabled]=false 时整行置灰不可点；[textColor] 覆盖文字色（信息行灰字用）。
+ * 字号沿用 M3 bodyLarge，只压空白。
  */
 @Composable
 fun AnchorMenuItem(
@@ -587,7 +586,11 @@ fun AnchorMenuItem(
     enabled: Boolean = true,
     selected: Boolean = false,
     textColor: Color = Color.Unspecified,
-    maxLines: Int = 1
+    maxLines: Int = 1,
+    /** [selected] 时右侧显示的图标；默认是对勾。 */
+    selectedIcon: ImageVector = Icons.Filled.Check,
+    /** [selectedIcon] 的无障碍描述；null = 默认「已选中」。 */
+    selectedIconDescription: String? = null
 ) {
     val cs = MaterialTheme.colorScheme
     val fg = when {
@@ -601,7 +604,7 @@ fun AnchorMenuItem(
             .fillMaxWidth()
             .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .pressClickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 11.dp),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -617,8 +620,8 @@ fun AnchorMenuItem(
             if (selected) {
                 Spacer(Modifier.size(6.dp))
                 Icon(
-                    Icons.Filled.Check,
-                    contentDescription = tr("已选中", "Selected"),
+                    selectedIcon,
+                    contentDescription = selectedIconDescription ?: tr("已选中", "Selected"),
                     tint = cs.primary,
                     modifier = Modifier.size(14.dp)
                 )

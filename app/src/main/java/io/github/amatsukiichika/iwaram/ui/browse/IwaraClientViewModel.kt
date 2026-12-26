@@ -279,9 +279,12 @@ class IwaraClientViewModel(internal val app: IwaraApp) : ViewModel() {
         likeStates.clear()
         blockedPrivateVideoIds.clear()
         friendStates.clear()
+        pendingFriendStates.clear()
         friendsSeeded = false
         friendsComplete = false
         friendSeedRetryAtMs = 0L
+        friendRefreshAtMs = 0L
+        pendingFriendSource = PENDING_FRIEND_SOURCE_UNKNOWN
     }
 
     fun dismissSessionMessage() {
@@ -839,8 +842,17 @@ class IwaraClientViewModel(internal val app: IwaraApp) : ViewModel() {
      *
      * 只认 `/user/{我}/friends` 的真实好友关系（互关与好友是两套关系，不做近似）。
      * 列表加载时据此立即判断私密视频是否有权限，不需要点进播放页。
+     * 只装**对方已通过**的好友；待办中的请求在 [pendingFriendStates]。
      */
     val friendStates = mutableStateMapOf<String, Boolean>()
+
+    /**
+     * 我发出的好友请求、对方尚未通过的作者 id（作者页按钮显示「待办」+ 时钟角标）。
+     *
+     * iwara 原生好友是请求制：`POST /user/{id}/friends` 成功只代表请求已发出，对方通过后
+     * 才会出现在好友表里。待办不是好友，不授予私密视频访问权，也不能重复发送请求。
+     */
+    val pendingFriendStates = mutableStateMapOf<String, Boolean>()
 
     /** 好友列表是否已完成打底；false 时封面不按"非好友"推断，避免误报。 */
     var friendsSeeded by mutableStateOf(false)
@@ -857,6 +869,32 @@ class IwaraClientViewModel(internal val app: IwaraApp) : ViewModel() {
 
     /** 好友打底失败后的冷却截止（毫秒），避免每次开页都重试。 */
     internal var friendSeedRetryAtMs = 0L
+
+    /** 上一次为待办作者刷新好友表的时间（毫秒），用于刷新冷却。 */
+    internal var friendRefreshAtMs = 0L
+
+    /**
+     * 待处理好友请求的端点来源：-1 = 尚未探测，-2 = 本会话候选端点都不可用，
+     * 0..2 = 命中的候选端点下标（见 IwaraClientAuthorPage 的探测顺序）。
+     */
+    internal var pendingFriendSource = PENDING_FRIEND_SOURCE_UNKNOWN
+
+    /**
+     * 从账号级本地缓存恢复待办好友（跨重启保留；已通过的好友由好友表打底清掉）。
+     * 待办是请求制的真实状态，不能因为重启就退回「添加好友」让人重复发请求。
+     */
+    internal fun hydratePendingFriendStates(myId: String) {
+        if (myId.isBlank()) return
+        app.repository.getPendingFriendIds(myId).forEach { id ->
+            if (friendStates[id] != true) pendingFriendStates[id] = true
+        }
+    }
+
+    /** 把当前待办好友写回账号级本地缓存（换号/未登录时不写）。 */
+    internal fun persistPendingFriendStates() {
+        val myId = _session.value.userId.takeIf { it.isNotBlank() } ?: return
+        app.repository.setPendingFriendIds(myId, pendingFriendStates.filterValues { it }.keys.toSet())
+    }
 
     /* ---------- 评论 ---------- */
 
@@ -945,6 +983,11 @@ internal fun accountResultIsStale(capturedEpoch: Long, currentEpoch: Long): Bool
 internal inline fun IwaraClientViewModel.writeIfCurrentAccount(epoch: Long, block: () -> Unit) {
     if (!accountResultIsStale(epoch, sessionEpoch.get())) block()
 }
+
+/** 待办好友端点探测状态：未探测。 */
+internal const val PENDING_FRIEND_SOURCE_UNKNOWN = -1
+/** 待办好友端点探测状态：候选端点全部不可用。 */
+internal const val PENDING_FRIEND_SOURCE_NONE = -2
 
 /** 评论状态的槽位键：目标类型 + 目标 id。 */
 internal fun commentsKey(type: String, targetId: String): String = "$type|$targetId"

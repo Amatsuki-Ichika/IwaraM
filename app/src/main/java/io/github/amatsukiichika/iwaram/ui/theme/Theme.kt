@@ -1,8 +1,10 @@
 package io.github.amatsukiichika.iwaram.ui.theme
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -17,6 +19,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.amatsukiichika.iwaram.ui.components.NoIndication
 
 private val DarkColors = darkColorScheme(
     primary = Color(0xFF8AB4FF),
@@ -175,7 +178,10 @@ fun IwaraTheme(
     // 深色下才是正确的浅色字（Card / Surface 等仍由各自的 contentColor 覆盖，不受影响）。
     CompositionLocalProvider(
         LocalTagContainer provides tagContainer,
-        LocalContentColor provides colorScheme.onBackground
+        LocalContentColor provides colorScheme.onBackground,
+        // 全 app 去掉 MD3 水波纹 / 涟漪：按下反馈统一由 PressMorph 的空间形变承担。
+        LocalIndication provides NoIndication,
+        LocalRippleConfiguration provides null
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

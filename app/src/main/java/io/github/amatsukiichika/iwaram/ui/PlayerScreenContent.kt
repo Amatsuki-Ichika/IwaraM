@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -43,6 +45,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import io.github.amatsukiichika.iwaram.R
 import io.github.amatsukiichika.iwaram.data.VideoEntity
 import io.github.amatsukiichika.iwaram.ui.components.rememberPlayerLiveBackdrop
 import java.lang.ref.WeakReference
@@ -83,11 +86,9 @@ internal fun PlayerContent(
     /** 黑场垫底开关：仅换片空窗压黑画面；播放中网络卡顿只转圈。 */
     switchBlackout: Boolean,
     switchLoadingText: String,
-    /** 视频画面是否挂载：入场滑入落位前为 false —— 先只画封面遮罩，不建 PlayerView。 */
-    videoSurfaceEnabled: Boolean,
-    /** 入场封面遮罩是否可见（入场滑动中 / 落位后视频首帧还没出）。 */
+    /** 入场封面遮罩是否可见（视频首帧还没出时盖住视频区；画面在遮罩底下正常加载）。 */
     entryPosterVisible: Boolean,
-    /** 遮罩上是否显示小转圈：已落位但视频首帧还没出（本地极短、在线可能几百毫秒）。 */
+    /** 遮罩上是否显示小转圈：视频首帧还没出（本地极短、在线可能几百毫秒）。 */
     entryPosterLoading: Boolean,
     durationMs: Long,
     positionMs: () -> Long,
@@ -96,6 +97,8 @@ internal fun PlayerContent(
     screenHeightDp: Dp,
     /** 绘制相位读取 → 收 lambda。 */
     backProgress: () -> Float,
+    /** 外层入场 / 退场滑出比例（0 在屏 → 1 屏外右）；与 [backProgress] 相加成总进度。 */
+    slideFraction: () -> Float,
     coverAnim: () -> Float,
     coverShiftPx: Float,
     pageShape: Shape,
@@ -161,7 +164,12 @@ internal fun PlayerContent(
         playerView = { playerViewState.value },
         active = controlsVisible
     )
-    // 根容器透明，背景放在内层 Column 上并随内容一起右滑，
+    // 预测返回设计固定为「分移 Split」（曲线标准、时长 320ms，相关开发者设置项已移除）。
+    val backMotionStyle = ACTIVE_BACK_MOTION_STYLE
+    val density = LocalDensity.current
+    val effectiveCoverShiftPx = backCoverShiftPx(backMotionStyle, screenWidthPx, coverShiftPx)
+    val coverDimAlpha = backCoverDimAlpha(backMotionStyle)
+    // 根容器透明，背景放在内层 Column 上并随内容一起右滑 / 缩放 / 卷帘裁开，
     // 预测式返回时露出下方主页内容，避免左半边出现空白背景。
     Box(
         modifier = Modifier.fillMaxSize()
@@ -176,8 +184,26 @@ internal fun PlayerContent(
                     if (pageExposed) {
                         Modifier
                             .graphicsLayer {
+                                // 总进度 = 外层入场/退场滑出从页内跟手进度接着走到 1；按当前设计换算位移 / 缩放 / 裁切。
+                                val p = combinedBackProgress(backProgress(), slideFraction())
+                                val state = backPageState(backMotionStyle, p)
                                 // 右滑（跟手/退场）为正，被上层盖住的让位为负（左移）。
-                                translationX = backProgress() * screenWidthPx - coverAnim() * coverShiftPx
+                                translationX = state.translationFraction * screenWidthPx -
+                                    coverAnim() * effectiveCoverShiftPx
+                                scaleX = state.scale
+                                scaleY = state.scale
+                                val cornerPx = state.cornerRadiusDp * density.density
+                                when {
+                                    state.clipLeftFraction > 0.0005f -> {
+                                        shape = backCurtainClipShape(state.clipLeftFraction)
+                                        clip = true
+                                    }
+                                    cornerPx > 0.5f && p > 0.0005f -> {
+                                        shape = RoundedCornerShape(cornerPx)
+                                        clip = true
+                                    }
+                                    else -> clip = false
+                                }
                             }
                             // `.clip(shape)` 必须写在 `.background(...)` 之前 —— Modifier 链里
                             // "靠前的在外层"，背景画在裁切之外时不会被裁，整页底色会变成
@@ -193,7 +219,7 @@ internal fun PlayerContent(
                 .drawWithContent {
                     drawContent()
                     if (coverAnim() > 0.01f) {
-                        drawRect(Color.Black.copy(alpha = COVER_DIM_ALPHA * coverAnim()))
+                        drawRect(Color.Black.copy(alpha = coverDimAlpha * coverAnim()))
                     }
                 }
         ) {
@@ -224,7 +250,6 @@ internal fun PlayerContent(
             VideoSurfaceBox(
                 player = player,
                 currentPlayer = currentPlayer,
-                playerEnabled = videoSurfaceEnabled,
                 isFullscreen = isFullscreen,
                 screenHeightDp = screenHeightDp,
                 playerViewState = playerViewState,
@@ -413,8 +438,6 @@ internal fun PlayerContent(
 private fun VideoSurfaceBox(
     player: Player,
     currentPlayer: () -> Player,
-    /** false 时先不挂 PlayerView：入场滑入阶段只有封面遮罩，省掉 SurfaceView 首次 attach 与首帧。 */
-    playerEnabled: Boolean,
     isFullscreen: Boolean,
     screenHeightDp: Dp,
     /** 播放器视图实例（交给父级做 PixelCopy 抓帧）；创建时写入、释放时清空。 */
@@ -477,23 +500,21 @@ private fun VideoSurfaceBox(
                 )
             }
     ) {
-        // 入场滑入期间不挂画面：320ms 里每帧只做整页位移，不让 SurfaceView 的
-        //   首次 attach / 首帧合成挤进同一段动画（落位后由 entryPosterVisible 接棒）。
-        if (playerEnabled) {
-            AndroidView(
-                // 走复用池（省一次整棵 PlayerView inflate）；边界见 [PlayerViewPool]。
-                factory = { ctx ->
-                    PlayerViewPool.acquire(ctx).also { playerViewState.value = it }
-                },
-                update = { it.player = player },
-                onRelease = { view ->
-                    PlayerViewPool.release(view)
-                    // 视图已脱离，抓帧循环下一轮就会拿不到 SurfaceView；这里顺手清引用。
-                    if (playerViewState.value === view) playerViewState.value = null
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        // 播放器画面从入场第一帧起就挂载：视频在滑入动画期间正常装片、出首帧，
+        //   封面遮罩只在首帧出来前盖着（不把加载推迟到动画结束）。
+        AndroidView(
+            // 走复用池（省一次整棵 PlayerView inflate）；边界见 [PlayerViewPool]。
+            factory = { ctx ->
+                PlayerViewPool.acquire(ctx).also { playerViewState.value = it }
+            },
+            update = { it.player = player },
+            onRelease = { view ->
+                PlayerViewPool.release(view)
+                // 视图已脱离，抓帧循环下一轮就会拿不到 SurfaceView；这里顺手清引用。
+                if (playerViewState.value === view) playerViewState.value = null
+            },
+            modifier = Modifier.fillMaxSize()
+        )
         overlay()
     }
 }
@@ -502,10 +523,11 @@ private fun VideoSurfaceBox(
 private const val ENTRY_POSTER_FADE_MS = 220
 
 /**
- * 入场封面遮罩：入场滑入期间 + 落位后视频首帧出来之前，用视频封面盖住视频区。
+ * 入场封面遮罩：视频首帧出来之前用视频封面盖住视频区（滑入动画期间同样盖着，
+ * 画面与音频在遮罩底下照常加载，不推迟到动画结束）。
  *
- * 目的：① 滑入动画里不建 PlayerView（SurfaceView 首次 attach + 首帧绘制最贵）；
- * ② 落位后视频还没出画面的那几百毫秒（在线要解析地址）有封面可看，而不是黑屏+转圈。
+ * 目的：① 视频还没出画面的那几百毫秒（在线要解析地址）有封面可看，而不是黑屏+转圈；
+ * ② 首帧出来时通过淡出衔接，不"啪"地跳出画面。
  * [visible] 变 false 后整块淡出，露出真实画面；淡完立即撤掉，不留全屏图片层。
  * 没有封面地址时只有黑底与（必要时的）加载提示 —— 仍比"黑屏闪一下"稳。
  *
@@ -561,9 +583,29 @@ private fun PlayerEntryPoster(
  * 一个 Activity 的寿命。同一 Activity 内复用，配置重建换了 Activity 后旧实例
  * 带着已销毁的 Context，即使还活着也不复用。
  */
+/**
+ * 预热播放器视图：提前把一份闲置 PlayerView 放进复用池（主线程调用）。
+ * 冷启动遮罩期间在后台空闲时预建一次，首次点开视频就省掉整棵 PlayerView（SurfaceView +
+ * 字幕视图 + 控制器视图）inflate 的主线程开销；已有同 Activity 的闲置实例时是空操作。
+ */
+internal fun prewarmPlayerView(context: Context) {
+    PlayerViewPool.prewarm(context)
+}
+
 @OptIn(UnstableApi::class)
 private object PlayerViewPool {
     private var idle: WeakReference<PlayerView>? = null
+
+    /** 从带 `surface_type=texture_view` 的布局解析 PlayerView（见 res/layout/player_view_texture.xml）。 */
+    private fun create(context: Context): PlayerView =
+        (android.view.LayoutInflater.from(context).inflate(R.layout.player_view_texture, null) as PlayerView)
+            .apply { useController = false }
+
+    fun prewarm(context: Context) {
+        val cached = idle?.get()
+        if (cached != null && cached.parent == null && cached.context === context) return
+        idle = WeakReference(create(context))
+    }
 
     fun acquire(context: Context): PlayerView {
         val cached = idle?.get()
@@ -572,7 +614,7 @@ private object PlayerViewPool {
             cached.player = null
             return cached
         }
-        return PlayerView(context).apply { useController = false }
+        return create(context)
     }
 
     fun release(view: PlayerView) {

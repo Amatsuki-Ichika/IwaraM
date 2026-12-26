@@ -47,14 +47,11 @@ internal fun LocalVideoActionsDialogs(
     }
 
     pendingRemove?.let { target ->
+        // 统一居中弹窗：后果直接写进标题（保留文件），不再另起一段说明。
         AppDialog(
             visible = true,
             onDismiss = onDismissRemove,
-            title = tr("从库中移除？", "Remove from library?"),
-            text = tr(
-                "《${target.title}》的视频文件会保留，可重新扫描找回。",
-                "The video file for \"${target.title}\" is kept and a rescan restores it."
-            ),
+            title = tr("从库中移除（保留文件）？", "Remove from library (keep file)?"),
             icon = Icons.Outlined.RemoveCircleOutline,
             // 只是移除记录、文件还在，算可恢复操作：确认按钮保持主色，不用危险红。
             confirmText = tr("移除", "Remove"),
@@ -69,27 +66,13 @@ internal fun LocalVideoActionsDialogs(
     }
 
     pendingDelete?.let { target ->
-        // 只删当前这一版：其它版本属于别的库行，这里明确告诉用户它们不受影响。
-        val otherVersions = vm.localSourcesOf(target).size - 1
-        val otherVersionsNote = if (otherVersions > 0) {
-            "\n\n" + tr(
-                "该视频还有 ${otherVersions} 个其它版本，不会被删除。",
-                "The other ${otherVersions} version(s) of this video will not be deleted."
-            )
-        } else {
-            ""
-        }
+        // 统一居中弹窗：标题自解释（含文件、不可恢复），不再罗列其它版本说明。
         AppDialog(
             visible = true,
             onDismiss = onDismissDelete,
-            title = tr("彻底删除？", "Delete permanently?"),
-            text = tr(
-                "《${target.title}》的本地文件与记录将被删除，无法恢复。",
-                "The local file and record of \"${target.title}\" will be deleted; this cannot be undone."
-            ) + otherVersionsNote,
+            title = tr("彻底删除（含文件）？", "Delete permanently (including file)?"),
             icon = Icons.Filled.DeleteOutline,
             iconTint = MaterialTheme.colorScheme.error,
-            // 危险动作只做红色文字按钮，不做实心大按钮。
             confirmText = tr("彻底删除", "Delete permanently"),
             onConfirm = {
                 onDismissDelete()

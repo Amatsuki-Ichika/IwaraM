@@ -1,5 +1,8 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import io.github.amatsukiichika.iwaram.ui.components.PressSurface
+import io.github.amatsukiichika.iwaram.ui.components.pressCombinedClickable
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -321,7 +324,7 @@ private fun IntroColumn(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSelectFolder(path.substringBefore('/')) }
+                        .pressClickable { onSelectFolder(path.substringBefore('/')) }
                 ) {
                     Icon(Icons.Filled.Folder, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
@@ -510,7 +513,7 @@ private fun DetailActionButton(
     // 带长按时用 combinedClickable：完成态按钮点击仍是空操作，长按照常触发。
     val haptic = LocalHapticFeedback.current
     val interaction = if (onLongClick != null) {
-        Modifier.combinedClickable(
+        Modifier.pressCombinedClickable(
             onClick = { if (enabled) onClick() },
             onLongClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -518,7 +521,7 @@ private fun DetailActionButton(
             }
         )
     } else {
-        Modifier.clickable(enabled = enabled, onClick = onClick)
+        Modifier.pressClickable(enabled = enabled, onClick = onClick)
     }
     Surface(
         modifier = modifier.then(interaction),
@@ -590,7 +593,7 @@ private fun DescriptionBlock(body: String) {
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(tween(200))
-            .clickable { expanded = !expanded }
+            .pressClickable { expanded = !expanded }
     ) {
         Text(
             text = body,
@@ -654,7 +657,7 @@ private fun RelatedRow(item: RelatedVideo, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .pressClickable(onClick = onClick),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -773,7 +776,7 @@ private fun DetailsAuthorRow(
                 .weight(1f)
                 .then(
                     if (authorId != null) {
-                        Modifier.clickable { onSelectAuthor(authorId) }
+                        Modifier.pressClickable { onSelectAuthor(authorId) }
                     } else {
                         Modifier
                     }
@@ -799,7 +802,7 @@ private fun DetailsAuthorRow(
         // 该按钮退出 M3 的 48dp 最小触控高度（`LocalMinimumInteractiveComponentSize = Unspecified`，
         // 与 TagChip 同一做法），行高因此可以从 48dp 收到 40dp，且不会因"关注"出现而跳行。
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
+        PressSurface(
             onClick = { if (canFollow) onToggleFollow() },
             enabled = canFollow,
             shape = RoundedCornerShape(50),

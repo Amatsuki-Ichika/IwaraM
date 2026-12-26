@@ -1,7 +1,7 @@
 {
   "toleranceRatio": 0.01,
   "artifacts": {
-    "debug": 27128418,
-    "release": 19324606
+    "debug": 27444806,
+    "release": 19510782
   }
 }

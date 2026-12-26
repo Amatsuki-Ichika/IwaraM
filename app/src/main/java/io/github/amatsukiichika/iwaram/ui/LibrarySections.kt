@@ -75,7 +75,7 @@ private fun nameSection(name: String): String {
     return if (l in 'a'..'z') c.uppercaseChar().toString() else "#"
 }
 
-private fun countTier(n: Int): String = when {
+private fun countTier(n: Long): String = when {
     n >= 10000 -> tr("1万+", "10K+")
     n >= 1000 -> tr("1千+", "1K+")
     n >= 100 -> "100+"
@@ -100,38 +100,26 @@ private fun dayLabel(epochMs: Long): String {
 }
 
 /**
- * 全部视频：名称排序→首字母，数量排序→数量档位，时间排序→月份，下载时间排序→按天。
+ * 视频页分节：播放量 / 点赞 → 数量档位，发布时间 → 月份，下载时间 → 按天。
  *
- * 下载时间用"入库日期"而非"入库月份"分节：按月分节在视频集中在最近一两个月时只剩 1 个分节
+ * 下载时间用"下载日期"而非"下载月份"分节：按月分节在视频集中在最近一两个月时只剩 1 个分节
  * → `buildMarkers` 只产 1 个标记 → FastScrollbar 的 `markers.size < 2` 整条不渲染
  * （表现为"下载时间排序没有滚动条"）。按天分节保证近期下载也有可跳的分节；
  * 分节过多时滚动条自动只显示滑块不显示文字（FastScrollbar 既有逻辑）。
  */
-internal fun videoSection(v: VideoEntity, sortMode: SortMode): String = when (sortMode) {
-    SortMode.NAME_ASC, SortMode.NAME_DESC -> nameSection(v.title)
-    SortMode.COUNT_ASC, SortMode.COUNT_DESC -> countTier(v.viewCount ?: 0)
-    SortMode.NEWEST, SortMode.OLDEST -> v.createdAt?.let(::monthLabel) ?: tr("未知", "Unknown")
+internal fun videoSection(v: VideoEntity, sort: SortState): String = when (sort.field) {
+    SortField.COUNT -> countTier((v.viewCount ?: 0).toLong())
+    SortField.LIKES -> countTier((v.likeCount ?: 0).toLong())
+    SortField.PUBLISH_TIME -> v.createdAt?.let(::monthLabel) ?: tr("未知", "Unknown")
     // 下载时间排序按天分节，取值键与 VideoSorter 的比较器同源：
     // 文件修改日期（0 = 未知时退回入库时刻），否则分节会与排序键错位。
-    SortMode.ADDED_NEW, SortMode.ADDED_OLD ->
+    SortField.DOWNLOAD_TIME ->
         dayLabel(if (v.fileModifiedAt > 0L) v.fileModifiedAt else v.addedAt)
 }
 
-/** 作者/文件夹分组：数量排序→档位，其余（名称、时间均回退为名称）→首字母。 */
-internal fun bucketSection(name: String, count: Int, sortMode: SortMode): String = when (sortMode) {
-    SortMode.COUNT_ASC, SortMode.COUNT_DESC -> countTier(count)
+/** 作者 / 标签分组：视频数 / 点赞总数排序 → 档位，其余（发布时间 / 下载时间回退为名称升序）→ 首字母。 */
+internal fun bucketSection(name: String, count: Int, likes: Long, sort: SortState): String = when (sort.field) {
+    SortField.COUNT -> countTier(count.toLong())
+    SortField.LIKES -> countTier(likes)
     else -> nameSection(name)
-}
-
-/**
- * 时间分组：时间排序与下载时间排序→月份标签，数量排序→档位，名称排序→首字母。
- *
- * `ADDED_NEW/ADDED_OLD`（下载时间）必须与 NEWEST/OLDEST 一样返回月份标签：否则落到 else
- * 分支的 `nameSection("2026年1月")` —— 首字符不是字母 → 全部归 "#" → buildMarkers 只剩 1 个标记
- * → FastScrollbar 的 `markers.size < 2` 直接不渲染，"下载时间"排序右边就没有滚动条。
- */
-internal fun timeBucketSection(b: TimeBucket, sortMode: SortMode): String = when (sortMode) {
-    SortMode.NEWEST, SortMode.OLDEST, SortMode.ADDED_NEW, SortMode.ADDED_OLD -> b.label
-    SortMode.COUNT_ASC, SortMode.COUNT_DESC -> countTier(b.count)
-    else -> nameSection(b.label)
 }

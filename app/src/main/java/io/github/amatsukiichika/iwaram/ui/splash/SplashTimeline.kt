@@ -1,6 +1,7 @@
 package io.github.amatsukiichika.iwaram.ui.splash
 
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.pow
 
 /**
@@ -62,13 +63,114 @@ object SplashTimeline {
 
     // —— 以下都是相对标志盒子宽度的比例，与视觉稿的 78px 标志同构 ——
     /**
-     * 标志宽度占屏幕宽度的比例：对齐 OEM 启动动画的终态尺寸。
-     *
-     * 真机录屏实测：ColorOS 启动动画结束时的标志约 391.5px，静止的系统启动图标与 Compose 首帧
-     * 都是 386.8px（36% 屏宽）——动画终态比静止大一档，交接时会看到标志缩小约 1.25%。
-     * 把两处属于我们的标志（启动图标与 Compose 遮罩）同步放大同一比例去对齐动画终态。
+     * 标志宽度占屏幕宽度的比例：**仅在没有系统启动图标可实测时兜底**（Android 12 以下没有系统
+     * 图标，且系统启动图退出监听没拿到图标视图）。Android 12+ 用 [markRectForGlyphBox]（逐像素量
+     * 系统实际画出的白色标志）或 [markRectForIconViewLayer]（量不到像素时按平台绘制模型）换算，
+     * 不再假设图标大小与屏宽成固定比例（不同设备宽高比 / 密度 / OEM 图标区大小不同，固定比例会在
+     * 衔接时把标志放大或缩小）。
      */
     const val MARK_WIDTH_FRACTION = 0.3645f
+
+    // —— 系统启动图矢量画布（splash_mark_shape.xml）→ Compose 标志盒子（645×413 设计坐标系）——
+    /** splash_mark_shape.xml 的 viewport 尺寸（其 dp 尺寸 75.9×49.04dp 与它同比例）。 */
+    const val SYSTEM_VIEWPORT_WIDTH = 650f
+    const val SYSTEM_VIEWPORT_HEIGHT = 420f
+    /** splash_mark_shape.xml 里 group 的平移量（3.5, 1.1）；路径坐标系与 Compose 的 MARK_PATH_DATA 一致。 */
+    const val SYSTEM_PATH_OFFSET_X = 3.5f
+    const val SYSTEM_PATH_OFFSET_Y = 1.1f
+    /** Compose 标志盒子的设计尺寸（LaunchSplash 的 MARK_PATH_DATA 坐标范围）。 */
+    const val MARK_VIEW_WIDTH = 645f
+    const val MARK_VIEW_HEIGHT = 413f
+
+    // —— splash_mark.xml 的系统侧尺寸与 Android 12+ 的绘制模型 ——
+    /** splash_mark.xml 的 layer-list item 尺寸（dp）：矢量画布被固定成这么大并居中。 */
+    const val SYSTEM_DRAWABLE_WIDTH_DP = 75.9f
+    const val SYSTEM_DRAWABLE_HEIGHT_DP = 49.04f
+    /** 平台把 windowSplashScreenAnimatedIcon 当作 108dp 的自适应图标图层来画。 */
+    const val SYSTEM_ICON_LAYER_DP = 108f
+
+    // —— 标志路径（MARK_PATH_DATA）除圆角控制点外的实际外框（设计坐标）：宽 643.05、高 415.78 ——
+    // 逐像素量到的是画出来的白像素外框，换算回标志盒子时要用这个外框，而不是 645×413 设计盒
+    //（路径在盒子底部多出约 3.8 单位、右侧少约 2 单位）。
+    const val GLYPH_MIN_X = 0f
+    const val GLYPH_MAX_X = 643.05f
+    const val GLYPH_MIN_Y = 1f
+    const val GLYPH_MAX_Y = 416.78f
+    /** 量到的白像素外框与标志外框的长宽比允许偏差（相对值）：超出多半是 OEM 卡片 / 拉伸，拒绝。 */
+    const val GLYPH_ASPECT_TOLERANCE = 0.06f
+
+    /** 标志盒子在屏幕上的像素矩形（与 Compose 遮罩画布同一坐标系）。 */
+    data class SplashMarkRect(val left: Float, val top: Float, val width: Float, val height: Float)
+
+    /**
+     * 把**逐像素量到的白色标志外框**（系统启动图里实际画出来的标志像素外框，px）换算成 Compose
+     * 标志盒子的像素矩形：外框与标志路径的实际外框（[GLYPH_MIN_X]..[GLYPH_MAX_X] ×
+     * [GLYPH_MIN_Y]..[GLYPH_MAX_Y]）中心对齐、等比缩放。
+     *
+     * 系统把图标画进多大、画在哪个位置由 ROM / 图标底板决定，`iconView` 的矩形只是容器而不是
+     * 实际标志（AOSP 16 上 192dp 的 iconView 里标志只占约 70% 宽）；直接量画出来的像素才是所见
+     * 即所得。长宽比与标志不符（OEM 白底板 / 非等比拉伸）或尺寸无效时返回 null，调用方退回
+     * [markRectForIconViewLayer]。
+     */
+    fun markRectForGlyphBox(
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float
+    ): SplashMarkRect? {
+        if (width <= 0f || height <= 0f) return null
+        val glyphWidth = GLYPH_MAX_X - GLYPH_MIN_X
+        val glyphHeight = GLYPH_MAX_Y - GLYPH_MIN_Y
+        val scaleX = width / glyphWidth
+        val scaleY = height / glyphHeight
+        if (abs(scaleX - scaleY) > maxOf(scaleX, scaleY) * GLYPH_ASPECT_TOLERANCE) return null
+        val scale = (scaleX + scaleY) / 2f
+        val glyphCenterX = left + width / 2f
+        val glyphCenterY = top + height / 2f
+        val glyphLocalCenterX = (GLYPH_MIN_X + GLYPH_MAX_X) / 2f
+        val glyphLocalCenterY = (GLYPH_MIN_Y + GLYPH_MAX_Y) / 2f
+        return SplashMarkRect(
+            left = glyphCenterX - glyphLocalCenterX * scale,
+            top = glyphCenterY - glyphLocalCenterY * scale,
+            width = MARK_VIEW_WIDTH * scale,
+            height = MARK_VIEW_HEIGHT * scale
+        )
+    }
+
+    /**
+     * 量不到像素时的回退：按 Android 12+（AOSP）的绘制模型换算。
+     *
+     * 平台把 `windowSplashScreenAnimatedIcon`（这里就是 splash_mark.xml 的 75.9×49.04dp 画布）
+     * 当成 108dp 的自适应图标图层，等比放大到图标视图宽度（图标视图宽 px ↔ 108dp）并居中，
+     * 再把 650×420 矢量画布画进该画布的固有盒子。扣回矢量 (3.5, 1.1) 平移即得标志盒子。
+     * 实测 AOSP Android 16（1080×2400，420dpi）：iconView 504×504px，模型算出的标志盒子宽
+     * 351.5px，实际白像素外框宽 350px（差 1.5px 内）。
+     */
+    fun markRectForIconViewLayer(
+        iconLeft: Float,
+        iconTop: Float,
+        iconWidth: Float,
+        iconHeight: Float
+    ): SplashMarkRect? {
+        if (iconWidth <= 0f || iconHeight <= 0f) return null
+        // 图标视图是正方形；取短边保证图层按宽高都画得下。
+        val viewSize = min(iconWidth, iconHeight)
+        val layerScale = viewSize / SYSTEM_ICON_LAYER_DP
+        val drawableWidth = SYSTEM_DRAWABLE_WIDTH_DP * layerScale
+        val drawableHeight = SYSTEM_DRAWABLE_HEIGHT_DP * layerScale
+        // 矢量按 650×420 viewport 等比画进 drawable 的固有盒子（两者同比例，差值来自取整）。
+        val scale = min(drawableWidth / SYSTEM_VIEWPORT_WIDTH, drawableHeight / SYSTEM_VIEWPORT_HEIGHT)
+        val viewportWidth = SYSTEM_VIEWPORT_WIDTH * scale
+        val viewportHeight = SYSTEM_VIEWPORT_HEIGHT * scale
+        val viewportLeft = iconLeft + (iconWidth - viewportWidth) / 2f
+        val viewportTop = iconTop + (iconHeight - viewportHeight) / 2f
+        return SplashMarkRect(
+            left = viewportLeft + SYSTEM_PATH_OFFSET_X * scale,
+            top = viewportTop + SYSTEM_PATH_OFFSET_Y * scale,
+            width = MARK_VIEW_WIDTH * scale,
+            height = MARK_VIEW_HEIGHT * scale
+        )
+    }
     /** 左侧 M 与右侧三角的分割线：取三角左边竖条的左缘，合体后左边与其余两边等宽。 */
     const val SPLIT = 378.5f / 645f
     /** 播放三角中心在标志盒子里的位置（视觉稿中为 224.8/78）。 */

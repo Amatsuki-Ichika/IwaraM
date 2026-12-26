@@ -1,6 +1,9 @@
 package io.github.amatsukiichika.iwaram.ui
 
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,8 +27,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -36,12 +41,11 @@ import io.github.amatsukiichika.iwaram.i18n.LanguageMode
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.settings.UpdateContent
 import io.github.amatsukiichika.iwaram.ui.settings.UpdateViewModel
-import io.github.amatsukiichika.iwaram.ui.components.AppDialog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /* ---------- 设置分类子页（原 SettingsScreen.kt 分类子页区块） ---------- */
-/** 长说明弹窗的内容（标题 = 行名，正文 = 完整解释）。 */
-private data class InfoData(val title: String, val text: String)
 
 /**
  * 设置分类子页：自带顶栏（返回箭头 = 关子页）+ 该分类的全部功能选项。
@@ -89,20 +93,15 @@ internal fun CategoryPage(
     val rootName by vm.rootName.collectAsStateWithLifecycle()
     val downloadRootName by vm.downloadRootName.collectAsStateWithLifecycle()
 
-    // 普通设置项的说明共用一个页面级弹窗（行只报标题+全文，不各自持弹窗）。
-    var showInfo by remember { mutableStateOf(false) }
-    var infoData by remember { mutableStateOf(InfoData("", "")) }
-    fun showInfoDialog(title: String, text: String) {
-        infoData = InfoData(title, text)
-        showInfo = true
-    }
-    // 超分「方案」的说明是模型列表（富内容），单独一个弹窗。
-    var showSrInfo by remember { mutableStateOf(false) }
     // 「运行状态 / 日志」面板（诊断入口在开发者页，debug 门控不变）。
     var showDiagnostics by remember { mutableStateOf(false) }
 
-    // 跟手返回进度（只在子页内用；key(category) 重挂 = 每次打开从 0 开始）。
+    // 跟手返回进度（只在子页内用；外层按 (category, 打开序号) 重挂 = 每次打开从 0 开始）。
     var backProgress by remember { mutableFloatStateOf(0f) }
+    // 手势取消：平滑退回 0（与主页让位回位同一时长 / 缓动），不瞬移。
+    val backMotionDuration = ACTIVE_BACK_MOTION_DURATION
+    val backSettleScope = rememberCoroutineScope()
+    var backSettleJob by remember { mutableStateOf<Job?>(null) }
     val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
 
     // 圆角自适应：进出场/跟手中裁物理圆角，静止铺满收直角（与设置页本体同一套判据）。
@@ -116,6 +115,8 @@ internal fun CategoryPage(
         val velocity = BackVelocityTracker()
         try {
             flow.collect { event ->
+                backSettleJob?.cancel()
+                backSettleJob = null
                 backProgress = event.progress.coerceIn(0f, 1f)
                 velocity.onEvent(backProgress, System.nanoTime())
                 // 上抛给宿主：设置主页按 c = 1 − p 实时联动回位。
@@ -125,18 +126,53 @@ internal fun CategoryPage(
             // 进度上报置 null → 主页让位切回 tween 规格（随弹栈滑出同步回位）。
             // 动量先于弹栈上抛：子页退场滑出按"剩余距离 / 松手速度"衔接时长。
             onBackProgress(null)
-            onBackReleased(backProgress, velocity.velocity())
+            onBackReleased(backProgress, velocity.velocityAt(System.nanoTime()))
             onBack()
         } catch (e: CancellationException) {
-            backProgress = 0f
+            // 取消：平滑退回原位。
             onBackProgress(null)
+            backSettleJob?.cancel()
+            val start = backProgress
+            backSettleJob = backSettleScope.launch {
+                if (start <= 0.0005f) {
+                    backProgress = 0f
+                    return@launch
+                }
+                animate(
+                    initialValue = start,
+                    targetValue = 0f,
+                    animationSpec = tween(backMotionDuration.ms, easing = FastOutSlowInEasing)
+                ) { value, _ -> backProgress = value }
+                backProgress = 0f
+            }
         }
     }
 
+    // 预测返回动效已固定为分移 · 标准曲线 · 标准 320ms。
+    val backMotionStyle = ACTIVE_BACK_MOTION_STYLE
+    val backMotionDensity = LocalDensity.current
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { translationX = backProgress * screenWidthPx }
+            .graphicsLayer {
+                val p = backProgress.coerceIn(0f, 1f)
+                val state = backPageState(backMotionStyle, p)
+                translationX = state.translationFraction * screenWidthPx
+                scaleX = state.scale
+                scaleY = state.scale
+                val cornerPx = state.cornerRadiusDp * backMotionDensity.density
+                when {
+                    state.clipLeftFraction > 0.0005f -> {
+                        shape = backCurtainClipShape(state.clipLeftFraction)
+                        clip = true
+                    }
+                    cornerPx > 0.5f && p > 0.0005f -> {
+                        shape = RoundedCornerShape(cornerPx)
+                        clip = true
+                    }
+                    else -> clip = false
+                }
+            }
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -173,8 +209,7 @@ internal fun CategoryPage(
                                     showR18Tag = showR18Tag,
                                     hideUnmatched = hideUnmatched,
                                     language = language,
-                                    onLanguageChange = onLanguageChange,
-                                    onInfo = ::showInfoDialog
+                                    onLanguageChange = onLanguageChange
                                 )
                                 // 播放页内两个集合区块（默认 / 超分）。
                                 SettingsCategory.PLAYBACK -> PlaybackContent(
@@ -184,9 +219,7 @@ internal fun CategoryPage(
                                     downloadQualityPref = downloadQualityPref,
                                     srEnabled = srEnabled,
                                     srModel = srModel,
-                                    debugDetails = debugDetails,
-                                    onInfo = ::showInfoDialog,
-                                    onShowModels = { showSrInfo = true }
+                                    debugDetails = debugDetails
                                 )
                                 SettingsCategory.STORAGE -> StorageContent(
                                     vm = vm,
@@ -211,43 +244,6 @@ internal fun CategoryPage(
                 }
             }
         }
-
-        // 说明弹窗（页面级单实例，盖住子页含顶栏）。
-        AppDialog(
-            visible = showInfo,
-            onDismiss = { showInfo = false },
-            title = infoData.title,
-            text = infoData.text
-        )
-        // 超分「方案」说明（模型列表，富内容）。
-        AppDialog(
-            visible = showSrInfo,
-            onDismiss = { showSrInfo = false },
-            title = tr("超分方案说明", "Super resolution models"),
-            content = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SuperRes.modelsFor(debugDetails).forEach { m ->
-                        Column {
-                            Text(SuperRes.label(m), style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                SuperRes.desc(m),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Text(
-                        tr(
-                            "所有方案都按屏幕分辨率与总像素上限收敛放大倍率；源分辨率已超过屏幕时不再放大，只做增强。",
-                            "All models clamp the upscale factor to the screen resolution and a total-pixel cap; " +
-                                "when the source already exceeds the screen it is enhanced but not upscaled."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        )
     }
 
     if (showDiagnostics) {

@@ -45,8 +45,9 @@ class AccountScopedStateResetTest {
         )
         followStates["author-1"] = true
         likeStates["video:video-1"] = true
-        // 私密视频访问权也是账号级状态：好友表、打底标记、确认受限的 id 都必须随账号清空。
+        // 私密视频访问权也是账号级状态：好友表、待办表、打底标记、确认受限的 id 都必须随账号清空。
         friendStates["friend-1"] = true
+        pendingFriendStates["pending-1"] = true
         friendsSeeded = true
         friendsComplete = true
         blockedPrivateVideoIds["private-1"] = true
@@ -118,6 +119,7 @@ class AccountScopedStateResetTest {
         assertTrue("关注快照必须清空", vm.followStates.isEmpty())
         assertTrue("点赞快照必须清空", vm.likeStates.isEmpty())
         assertTrue("好友快照必须清空", vm.friendStates.isEmpty())
+        assertTrue("待办好友快照必须清空", vm.pendingFriendStates.isEmpty())
         assertFalse("好友打底标记必须复位", vm.friendsSeeded)
         assertFalse("好友完整性标记必须复位", vm.friendsComplete)
         assertTrue("确认受限的私密视频必须清空", vm.blockedPrivateVideoIds.isEmpty())
@@ -138,9 +140,17 @@ class AccountScopedStateResetTest {
 
         // 迟到的结果必须整份丢弃，不能把上一个账号的好友写进新会话。
         assertFalse(
-            applyFriendSeedResult(capturedEpoch, vm.sessionEpoch.get(), listOf("a", "b"), vm.friendStates)
+            applyFriendSeedResult(
+                capturedEpoch,
+                vm.sessionEpoch.get(),
+                listOf("a", "b"),
+                emptyList(),
+                vm.friendStates,
+                vm.pendingFriendStates
+            )
         )
         assertTrue("上一个账号的好友不能留下", vm.friendStates.isEmpty())
+        assertTrue("上一个账号的待办不能留下", vm.pendingFriendStates.isEmpty())
 
         // 当前代际的结果正常写入。
         assertTrue(
@@ -148,10 +158,64 @@ class AccountScopedStateResetTest {
                 vm.sessionEpoch.get(),
                 vm.sessionEpoch.get(),
                 listOf("a"),
-                vm.friendStates
+                emptyList(),
+                vm.friendStates,
+                vm.pendingFriendStates
             )
         )
         assertTrue(vm.friendStates["a"] == true)
+    }
+
+    @Test
+    fun `a pending friend added while the seed is in flight survives the late seed result`() {
+        val vm = newViewModel()
+        val epoch = vm.sessionEpoch.get()
+        // 打底请求发出后、结果返回前，用户成功发出了好友请求（待办）。
+        vm.pendingFriendStates["new-pending"] = true
+        assertTrue(
+            applyFriendSeedResult(
+                epoch,
+                vm.sessionEpoch.get(),
+                listOf("a"),
+                emptyList(),
+                vm.friendStates,
+                vm.pendingFriendStates
+            )
+        )
+        assertTrue("服务端快照里的好友要写入", vm.friendStates["a"] == true)
+        assertTrue("打底期间发出的待办不能被迟到的快照清掉", vm.pendingFriendStates["new-pending"] == true)
+    }
+
+    @Test
+    fun `accepted friend leaves pending and pending edge never counts as friend`() {
+        val vm = newViewModel()
+        val epoch = vm.sessionEpoch.get()
+        vm.pendingFriendStates["bob"] = true
+        vm.friendStates["carol"] = true
+        assertTrue(
+            applyFriendSeedResult(
+                epoch,
+                vm.sessionEpoch.get(),
+                acceptedIds = listOf("bob"),
+                pendingIds = listOf("carol", "dave"),
+                friendStates = vm.friendStates,
+                pendingFriendStates = vm.pendingFriendStates
+            )
+        )
+        assertTrue("对方已通过后应成为好友", vm.friendStates["bob"] == true)
+        assertTrue("已成为好友后应从待办移除", vm.pendingFriendStates["bob"] != true)
+        assertTrue("服务端标为待办的边仍是待办", vm.pendingFriendStates["dave"] == true)
+        assertTrue("待办不是好友，不授予私密访问权", vm.friendStates["carol"] != true)
+    }
+
+    @Test
+    fun `pending friend cache round-trips per account`() {
+        val app = ApplicationProvider.getApplicationContext<IwaraApp>()
+        app.repository.setPendingFriendIds("acct-a", setOf("u-1", "u-2"))
+        assertEquals(setOf("u-1", "u-2"), app.repository.getPendingFriendIds("acct-a"))
+        assertTrue("另一个账号不能读到别人的待办缓存", app.repository.getPendingFriendIds("acct-b").isEmpty())
+        app.repository.setPendingFriendIds("acct-a", emptySet())
+        assertTrue("待办清空后缓存也要清空", app.repository.getPendingFriendIds("acct-a").isEmpty())
     }
 
     @Test
@@ -186,6 +250,7 @@ class AccountScopedStateResetTest {
         assertTrue("评论面板必须回到初始态", vm.commentsByTarget.isEmpty())
         assertTrue("关注快照必须清空", vm.followStates.isEmpty())
         assertTrue("好友快照必须清空", vm.friendStates.isEmpty())
+        assertTrue("待办好友快照必须清空", vm.pendingFriendStates.isEmpty())
         assertFalse("好友打底标记必须复位", vm.friendsSeeded)
         assertFalse("好友完整性标记必须复位", vm.friendsComplete)
         assertTrue("确认受限的私密视频必须清空", vm.blockedPrivateVideoIds.isEmpty())
