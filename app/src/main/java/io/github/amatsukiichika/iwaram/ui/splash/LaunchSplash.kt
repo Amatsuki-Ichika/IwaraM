@@ -43,12 +43,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [markRect] 是系统启动图里实际画出的标志像素矩形（按测量到的白像素外框换算，见
  * [SplashTimeline.markRectForGlyphBox]）：有值时标志按它画（任何屏幕比例都与系统图标同大同位），
  * null（Android 12 以下 / 未测到）时退回按屏宽比例 [SplashTimeline.MARK_WIDTH_FRACTION] 居中。
+ * [manageSystemBars] 为 false 时不由本遮罩改系统栏图标：引导收尾在放大阶段就已盖上黑幕，
+ * 浅色图标由调用方（`OnboardingLaunchReveal`）整段接管，避免两处各自恢复顺序打架。
  */
 @Composable
 fun IwaraLaunchSplash(
     splashReleased: State<Boolean>,
     onFinished: () -> Unit,
-    markRect: State<SplashTimeline.SplashMarkRect?>? = null
+    markRect: State<SplashTimeline.SplashMarkRect?>? = null,
+    manageSystemBars: Boolean = true
 ) {
     // 遮罩期间返回键不退出应用；动画很短，结束后恢复正常返回。
     BackHandler { }
@@ -66,17 +69,19 @@ fun IwaraLaunchSplash(
         onFinished()
     }
 
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val controller = view.context.findActivity()?.window
-            ?.let { WindowCompat.getInsetsController(it, view) }
-        val previousStatusBars = controller?.isAppearanceLightStatusBars
-        val previousNavigationBars = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
-        onDispose {
-            controller?.isAppearanceLightStatusBars = previousStatusBars ?: false
-            controller?.isAppearanceLightNavigationBars = previousNavigationBars ?: false
+    if (manageSystemBars) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val controller = view.context.findActivity()?.window
+                ?.let { WindowCompat.getInsetsController(it, view) }
+            val previousStatusBars = controller?.isAppearanceLightStatusBars
+            val previousNavigationBars = controller?.isAppearanceLightNavigationBars
+            controller?.isAppearanceLightStatusBars = false
+            controller?.isAppearanceLightNavigationBars = false
+            onDispose {
+                controller?.isAppearanceLightStatusBars = previousStatusBars ?: false
+                controller?.isAppearanceLightNavigationBars = previousNavigationBars ?: false
+            }
         }
     }
 
@@ -98,7 +103,7 @@ fun IwaraLaunchSplash(
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
@@ -113,7 +118,7 @@ private const val MARK_CLIP_HEIGHT = 420f
 
 // 标志在 645×413 画布上的三段轮廓：|、M+播放三角、三角内孔。EvenOdd 让内孔保持透明。
 // 所有圆角都用贝塞尔曲线（以两条边的交点为控制点），不再用直线拐角，放大时边缘保持圆滑。
-private const val MARK_PATH_DATA =
+internal const val MARK_PATH_DATA =
     "M6 1 L25 1 C28.31 1 31 3.69 31 7 L31 407 C31 410.31 28.31 413 25 413 L6 413 " +
         "C2.69 413 0 410.31 0 407 L0 7 C0 3.69 2.69 1 6 1 Z " +
         "M624 236 C644.46 218.61 649.46 188.61 634 176 L434 13 C417.61 -0.36 391.11 0.14 381 14 " +
@@ -148,7 +153,7 @@ private val PLAY_CENTROID_VIEW = Offset(
 // 竖条加宽/收束围绕自身中心（竖条在画布上的 x 是 0..31）。
 private val BAR_SCALE_PIVOT = Offset(15.5f, MARK_VIEW_HEIGHT / 2f)
 
-private fun parsePath(data: String, fillType: PathFillType): Path =
+internal fun parsePath(data: String, fillType: PathFillType): Path =
     PathParser().parsePathString(data).toPath().apply { this.fillType = fillType }
 
 private fun DrawScope.drawLaunchSplash(

@@ -59,8 +59,8 @@
 - **Content filter** — global include/exclude rules for titles and tags, plus an R18 toggle.
 - **Bilingual UI** — Simplified Chinese and English, switchable in Settings › General › Language;
   the app follows the system language by default.
-- **First-run guide** — the first launch walks through language, library folder and download
-  folder; replay it from Settings › About.
+- **First-run guide** — the first launch walks through interface language, an optional local video
+  folder and optional Iwara sign-in; replay it from Settings › About.
 - **Material 3 UI** — light and dark themes with a choice of accent colours, and an optional
   frosted-glass treatment for the bars.
 

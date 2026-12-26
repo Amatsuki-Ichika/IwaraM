@@ -2,6 +2,8 @@
 
 Status: accepted
 
+Superseded in part by 0071: the guide is now four steps (Welcome with interface language, Local video folder, Sign in to Iwara, Confirm and start), the video folder step is optional and the download folder, Default R18 and card tags pages are removed; the skippable guide, the persisted onboarding flag, the Settings replay entry and the state-only `OnboardingScreen` contract remain as described here.
+
 ## Problem
 
 A fresh install opens on an empty library whose import entry sits behind an overlay menu, and on settings whose effect is invisible until something has been imported. Nothing explains that IwaraM indexes a folder the user picks, that a download folder is separate and optional, or which content filters are about to apply. A new user who does not find the import entry has no content to judge the app by, and one who does finds the other choices only after hunting through Settings.
