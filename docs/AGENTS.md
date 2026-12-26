@@ -17,6 +17,7 @@ job.
 | `CONTRIBUTING.md` | Human process: signing, releasing, pull requests | Agent conventions |
 | `README*.md` | What the app is, how to install and build | Internal design detail |
 | `CHANGELOG.md` | User-visible changes per release | Internal refactors |
+| `RELEASE_NOTES.md` | Short release-page notes per version | Full change list (CHANGELOG) |
 | `app/schemas/*.json` | Generated Room schemas | Hand edits |
 
 Placement: a bug → postmortem; a reason → decision record; a procedure → `AGENTS.md` or

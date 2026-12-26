@@ -125,8 +125,9 @@ they run. If the RC has problems, fix them on `main` and tag `v0.2.0-rc.2`; repe
 passes.
 
 **2. Stable.** Once an RC passes testing, bump `app.versionName` to the final version, move the
-CHANGELOG entries out of `[Unreleased]` into `## [<version>] - <date>`, and open the section with
-one sentence that says what the release is about, then:
+CHANGELOG entries out of `[Unreleased]` into `## [<version>] - <date>`, move the
+`RELEASE_NOTES.md` entries out of `[Unreleased]` into `## [<version>]`, and open the CHANGELOG
+section with one sentence that says what the release is about, then:
 
 ```bash
 git tag v0.2.0
@@ -143,11 +144,16 @@ same signing key, so the stable APK installs straight over the RC.
 derived from `versionName` automatically (major\*1,000,000 + minor\*1,000 + patch, any
 pre-release suffix ignored). The workflow runs the unit tests, builds the signed APK on the tag, verifies
 the signature with `apksigner` and uploads the APK plus its `.sha256` checksum to a GitHub
-Release. The release body is the version's CHANGELOG section (the `[Unreleased]` section for an
-RC), followed by the APK name, its `.sha256` file, and a compare link to the previous stable tag;
-it does not list commits, and an RC body carries a one-line pre-release note. It needs these
-repository secrets: `KEYSTORE_BASE64` (the keystore file, base64-encoded), `STORE_PASSWORD`,
-`KEY_ALIAS` and `KEY_PASSWORD`.
+Release. The release body starts with two shields.io `for-the-badge` buttons for the APK and
+`.sha256` (colour `4B67B4`, label colour `2B3245`), followed by the version's short
+`RELEASE_NOTES.md` section (for an RC without a versioned section, its `[Unreleased]` section;
+the CHANGELOG section when `RELEASE_NOTES.md` has no entry for the release), then links to the
+full CHANGELOG and the compare
+view to the previous stable tag; it does not list commits, and an RC body carries a one-line
+pre-release note. Write `RELEASE_NOTES.md` in English as short Added / Fixed / Changed bullets
+using the English UI labels (Videos, Authors, Tags). It needs these repository secrets:
+`KEYSTORE_BASE64` (the keystore file, base64-encoded), `STORE_PASSWORD`, `KEY_ALIAS` and
+`KEY_PASSWORD`.
 
 **Before tagging a stable release**, check that the repository gates pass on the tagged commit
 (`node scripts/check.mjs`), and that a persisted-data change has both a decision record and a
