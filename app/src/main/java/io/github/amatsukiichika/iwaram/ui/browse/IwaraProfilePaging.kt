@@ -32,11 +32,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.Button
+import io.github.amatsukiichika.iwaram.ui.components.PressButton as Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,7 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -62,13 +63,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -195,7 +195,7 @@ internal fun SegmentLoading() {
  * 作者页网格的连续滚动条（视频 / 图片 / 帖子三段共用）。
  *
  * 轨道顶部从吸顶药丸栏（悬浮搜索栏）下沿开始，不穿过顶栏；头部是网格的通栏首项，
- * 按 [headerHeightPx] 的实测总高把"头折算行"计入进度，头滚出前后比例连续。
+ * 按 [headerHeightPx] 的实测头高把通栏头计入真实像素进度，头滚出前后比例连续。
  *
  * @param topPaddingPx  轨道顶部下沿（吸顶块实测高，px）
  * @param headerHeightPx 通栏首项总高（作者信息 + 吸顶占位，px）
@@ -204,7 +204,8 @@ internal fun SegmentLoading() {
 @Composable
 internal fun ProfileGridScrollbar(
     state: LazyGridState,
-    topPaddingPx: Int,
+    /** 轨道顶端（px）：= 视频卡片区域上边缘（吸顶块下沿），在测量相位读、随其移动同步。 */
+    topPaddingPx: () -> Int,
     headerHeightPx: () -> Int,
     emptyLabel: String?,
     /** 拖动开始/结束回调：供页面把「正在拖滚动条」并入玻璃背景冻结判据。 */
@@ -212,11 +213,29 @@ internal fun ProfileGridScrollbar(
     modifier: Modifier = Modifier
 ) {
     if (emptyLabel == null) return
-    val top = with(LocalDensity.current) { topPaddingPx.toDp() }
     FastScrollbarBasicWithBubble(
         state = state,
         markers = emptyList(),
-        modifier = modifier.fillMaxHeight().padding(top = top, end = 2.dp),
+        modifier = modifier
+            .fillMaxHeight()
+            .padding(end = 2.dp)
+            // 轨道顶端贴在卡片区域上边缘：吸顶块未锁定前随它一起上移，锁定后停在它下沿。
+            // 只在测量相位读高度（滚动时不重组侧边栏，只重新测量这一条）。
+            .layout { measurable, constraints ->
+                val top = topPaddingPx().coerceIn(0, constraints.maxHeight.coerceAtLeast(0))
+                val placeable = measurable.measure(
+                    constraints.copy(
+                        minHeight = 0,
+                        maxHeight = (constraints.maxHeight - top).coerceAtLeast(0)
+                    )
+                )
+                // 宽度必须回报实测宽度：本块只包着 16dp 滚动条，回报 constraints.maxWidth 会把
+                //   整块撑成整屏宽、place(0, top) 又把它贴在左边 ⇒ 父级 CenterEnd 对齐失效，
+                //   滚动条跑到屏幕左侧。高度仍占满整列，拖动气泡继续以视口中心定位。
+                layout(placeable.width.coerceIn(constraints.minWidth, constraints.maxWidth), constraints.maxHeight) {
+                    placeable.place(0, top)
+                }
+            },
         headerItemCount = 1,
         headerHeightPx = headerHeightPx,
         emptyLabel = emptyLabel,
@@ -238,10 +257,13 @@ internal fun <T> PagedGrid(
     key: (T) -> Any,
     /** 连续滚动条：拖动气泡文案；null = 不画（非作者页调用点保持原样）。 */
     scrollbarEmptyLabel: String? = null,
-    /** 滚动条轨道顶部下沿（吸顶药丸栏实测高，px）。 */
-    scrollbarTopPaddingPx: Int = 0,
+    /** 轨道顶端（px，测量相位读取）。 */
+    scrollbarTopPaddingPx: () -> Int = { 0 },
     /** 通栏首项（作者信息 + 吸顶占位）总高（px）。 */
     scrollbarHeaderHeightPx: () -> Int = { 0 },
+    /** 骨架形态（视频 / 图片 / 帖子）与揭示键前缀（区分不同分段的已播标记）。 */
+    skeletonKind: FeedSkeletonKind = FeedSkeletonKind.VIDEO,
+    revealKeyPrefix: String = "pagedGrid",
     itemContent: @Composable (T) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -255,18 +277,31 @@ internal fun <T> PagedGrid(
     // 图片/帖子同样可能在偏移分页的页边界重复；Lazy 容器不允许重复 key，先唯一化再渲染。
     val itemKeys = remember(state.items, key) { uniqueLazyKeys(state.items) { key(it).toString() } }
     Box(Modifier.fillMaxSize()) {
+        SkeletonShimmerHost(
+            Modifier.fillMaxSize(),
+            enabled = state.loading && state.error == null
+        ) {
         LazyVerticalGrid(
             state = gridState,
             columns = columns,
             modifier = Modifier.fillMaxSize().glassScrollBackdropSource(scrollBackdrop) { gridState.isScrollInProgress || scrollbarDragging },
-            // 顶部 12dp 由首项（作者信息）自带 —— 与「视频」栏同样是吸顶位移的干净线性关系。
+            // 顶部 12dp 由首项（通栏头部）自带；网格间距与骨架一致用 GRID_CARD_GAP（8dp）。
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(GRID_CARD_GAP),
+            verticalArrangement = Arrangement.spacedBy(GRID_CARD_GAP)
         ) {
             // 头部 = 通栏首 item（作者信息 + 吸顶块占位），与「视频」栏同一条滚动链。
             item(span = { GridItemSpan(maxLineSpan) }, key = "__header__") { header() }
-            if (state.items.isEmpty()) {
+            if (state.items.isEmpty() && state.loading && state.error == null) {
+                // 首屏骨架：与真实卡片同构（视频 12 / 图片 15 / 帖子 8，铺满整屏并多出一截），不显示居中转圈。
+                items(
+                    count = skeletonKind.firstCount,
+                    key = { "__sk_first_$it" },
+                    contentType = { "skeleton" }
+                ) {
+                    skeletonKind.SkeletonCard(Modifier.fillMaxWidth())
+                }
+            } else if (state.items.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "__placeholder__") {
                     // 懒布局子项高度约束无限，占位给固定高度才能居中。
                     Box(
@@ -277,15 +312,31 @@ internal fun <T> PagedGrid(
                     }
                 }
             } else {
-                itemsIndexed(state.items, key = { index, _ -> itemKeys[index] }) { index, _ ->
-                    itemContent(state.items[index])
+                itemsIndexed(state.items, key = { index, _ -> itemKeys[index] }, contentType = { _, _ -> "content" }) { index, _ ->
+                    SkeletonRevealItem(
+                        key = "$revealKeyPrefix:${itemKeys[index]}",
+                        row = index / skeletonKind.columns
+                    ) {
+                        itemContent(state.items[index])
+                    }
+                }
+                // 翻页占位：底部追加同构骨架卡（视频 4 / 图片 6 / 帖子 2）。
+                if (state.loading) {
+                    items(
+                        count = skeletonKind.footerCount,
+                        key = { "__sk_footer_$it" },
+                        contentType = { "skeleton" }
+                    ) {
+                        skeletonKind.SkeletonCard(Modifier.fillMaxWidth())
+                    }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     PagedFooter(state, onLoadMore, onRetry)
                 }
             }
         }
-        // 连续滚动条（轨道顶部从吸顶药丸栏下沿开始，头按通栏首项折算）。
+        }   // 骨架微光宿主到此结束
+        // 连续滚动条（顶端贴着吸顶块下沿 / 卡片区域上边缘，随其同步移动）。
         ProfileGridScrollbar(
             state = gridState,
             topPaddingPx = scrollbarTopPaddingPx,
@@ -314,6 +365,13 @@ internal fun PagedAccountList(
     /** 回传整个账号对象（含 UUID）—— 作者页凭它直接拉内容，省掉一次 profile 解析。 */
     onOpen: (IwaraAccount) -> Unit
 ) {
+    if (state.items.isEmpty() && state.loading && state.error == null) {
+        // 12 行同构账号占位：铺满整屏并多出一截。
+        SkeletonColumn(contentPadding = PaddingValues(12.dp), spacing = 8.dp) {
+            repeat(12) { SkeletonAccountRow() }
+        }
+        return
+    }
     if (state.items.isEmpty()) {
         SegmentPlaceholder(state, emptyHint, onRetry)
         return
@@ -323,35 +381,19 @@ internal fun PagedAccountList(
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(
+        itemsIndexed(
             state.items,
-            key = { it.id ?: it.username ?: it.name ?: it.hashCode().toString() }
-        ) { account ->
-            Card(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AccountAvatar(account, 40)
-                    Spacer(Modifier.size(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            account.name ?: account.username ?: tr("未知用户", "Unknown user"),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        account.username?.let { handle ->
-                            Text(
-                                "@$handle",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    account.username?.let {
-                        TextButton(onClick = { onOpen(account) }) { Text(tr("主页", "Profile")) }
+            key = { _, account -> account.id ?: account.username ?: account.name ?: account.hashCode().toString() }
+        ) { index, account ->
+            SkeletonRevealItem(key = "account:$index:${account.id ?: account.username ?: account.name}", row = index) {
+                AccountListRow(account = account, onOpen = { onOpen(account) })
+            }
+        }
+        if (state.loading) {
+            item(key = "__sk_footer__") {
+                SkeletonShimmerHost(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        repeat(4) { SkeletonAccountRow() }
                     }
                 }
             }
@@ -362,12 +404,13 @@ internal fun PagedAccountList(
     }
 }
 
-/** 列表/网格底部：加载中 / 加载更多 / 出错重试。 */
+/** 列表/网格底部：加载中（骨架占位由调用方紧邻铺出）/ 加载更多 / 出错重试。 */
 @Composable
 internal fun <T> PagedFooter(state: PagedState<T>, onLoadMore: () -> Unit, onRetry: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
         when {
-            state.loading -> CircularProgressIndicator()
+            // 加载中已由同构骨架卡 / 骨架行占位（见 PagedGrid / PagedAccountList），这里不再叠转圈。
+            state.loading -> Unit
             state.error != null -> TextButton(onClick = onRetry) { Text(tr("重试", "Retry")) }
             !state.end -> TextButton(onClick = onLoadMore) { Text(tr("加载更多", "Load more")) }
             else -> Text(

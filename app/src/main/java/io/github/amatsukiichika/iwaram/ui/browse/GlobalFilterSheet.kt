@@ -11,14 +11,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
+import io.github.amatsukiichika.iwaram.ui.components.PressFilterChip as FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Switch
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressSwitch as Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -94,54 +94,43 @@ fun GlobalFilterSheet(
         scroll.animateScrollTo(if (alignBottom) scroll.maxValue else 0)
     }
 
-    AppBottomSheet(onDismiss = onClose, scrollState = scroll) {
+    AppBottomSheet(
+        onDismiss = onClose,
+        scrollState = scroll,
+        title = tr("高级筛选", "Advanced filters"),
+        // 标题行右侧：总开关 + 一键清空（垃圾桶）。一个抽屉里只留一个开关。
+        headerActions = {
+            Text(
+                tr("总开关", "Enabled"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.size(6.dp))
+            Switch(
+                checked = state.enabled,
+                onCheckedChange = { GlobalFilterHolder.setEnabled(it) }
+            )
+            IconButton(
+                onClick = { GlobalFilterHolder.reset() },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.Delete,
+                    contentDescription = tr("清空筛选条件", "Clear all filters"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
         ) {
-            // 标题行 —— 标题靠左；「总开关 + 垃圾桶」整组靠右。
-            //   一个抽屉里只留一个开关，不会出现两个。
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    tr("高级筛选", "Advanced filters"),
-                    style = MaterialTheme.typography.titleMedium,
-                    // weight(1f) 把后面那一组整体顶到右边（= "标题靠左、其余整组靠右"）。
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    tr("总开关", "Enabled"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.size(8.dp))
-                Switch(
-                    checked = state.enabled,
-                    onCheckedChange = { GlobalFilterHolder.setEnabled(it) }
-                )
-                Spacer(Modifier.size(2.dp))
-                // 垃圾桶图标：一键清掉全部筛选条件。
-                IconButton(onClick = { GlobalFilterHolder.reset() }) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = tr("清空筛选条件", "Clear all filters"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.padding(top = 10.dp)
-            )
-
             // ---- 标题行（一律模糊：含有即命中；黑=隐藏含的 / 白=只留含的）----
             Row(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
+                Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(tr("标题", "Title"), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))

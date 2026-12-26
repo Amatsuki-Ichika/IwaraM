@@ -20,7 +20,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
@@ -35,25 +34,26 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -61,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -79,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -114,18 +116,23 @@ import io.github.amatsukiichika.iwaram.data.thumbnailFileIdFromUrl
 import io.github.amatsukiichika.iwaram.i18n.AppLanguage
 import io.github.amatsukiichika.iwaram.i18n.LanguageMode
 import io.github.amatsukiichika.iwaram.i18n.tr
-import io.github.amatsukiichika.iwaram.i18n.trCount
 import io.github.amatsukiichika.iwaram.ui.sourceDisplayName
 import io.github.amatsukiichika.iwaram.ui.splash.IwaraLaunchSplash
 import io.github.amatsukiichika.iwaram.ui.splash.SplashTimeline
-import io.github.amatsukiichika.iwaram.ui.COVER_DIM_ALPHA
+import io.github.amatsukiichika.iwaram.ui.ACTIVE_BACK_MOTION_CURVE
+import io.github.amatsukiichika.iwaram.ui.ACTIVE_BACK_MOTION_DURATION
+import io.github.amatsukiichika.iwaram.ui.ACTIVE_BACK_MOTION_STYLE
 import io.github.amatsukiichika.iwaram.ui.COVER_MOTION_MS
 import io.github.amatsukiichika.iwaram.ui.COVER_SHIFT_DP
 import io.github.amatsukiichika.iwaram.ui.BackMomentum
+import io.github.amatsukiichika.iwaram.ui.backCoverDimAlpha
+import io.github.amatsukiichika.iwaram.ui.backCoverShiftPx
+import io.github.amatsukiichika.iwaram.ui.backExitDurationMs
+import io.github.amatsukiichika.iwaram.ui.easing
 import io.github.amatsukiichika.iwaram.ui.LibraryScreen
-import io.github.amatsukiichika.iwaram.ui.LibraryTopBar
 import io.github.amatsukiichika.iwaram.ui.LocalPlayback
 import io.github.amatsukiichika.iwaram.ui.externalPlayUrl
+import io.github.amatsukiichika.iwaram.ui.prewarmPlayerView
 import io.github.amatsukiichika.iwaram.ui.openInBrowser
 import io.github.amatsukiichika.iwaram.ui.IntegrityCheckController
 import io.github.amatsukiichika.iwaram.ui.IntegrityCheckTarget
@@ -147,7 +154,6 @@ import io.github.amatsukiichika.iwaram.ui.browse.HomeTab
 import io.github.amatsukiichika.iwaram.ui.browse.IwaraClientViewModel
 import io.github.amatsukiichika.iwaram.ui.browse.IwaraBottomBar
 import io.github.amatsukiichika.iwaram.ui.browse.IwaraExploreScreen
-import io.github.amatsukiichika.iwaram.ui.browse.IwaraTopBar
 import io.github.amatsukiichika.iwaram.ui.browse.IwaraOverlayHost
 import io.github.amatsukiichika.iwaram.ui.browse.CommentsPanel
 import io.github.amatsukiichika.iwaram.ui.browse.isIwaraUserUuid
@@ -174,14 +180,20 @@ import io.github.amatsukiichika.iwaram.ui.components.MainContentScrollActivity
 import io.github.amatsukiichika.iwaram.ui.components.glassContentBackdropSource
 import io.github.amatsukiichika.iwaram.ui.components.rememberGlassContentBackdrop
 import io.github.amatsukiichika.iwaram.ui.components.LocalDebugDetails
+import io.github.amatsukiichika.iwaram.ui.components.sheetBackdropFrame
+import io.github.amatsukiichika.iwaram.ui.components.DialogScrimState
+import io.github.amatsukiichika.iwaram.ui.components.DIALOG_SCRIM_ALPHA
+import io.github.amatsukiichika.iwaram.ui.MainTopBar
+import io.github.amatsukiichika.iwaram.ui.components.MotionText
+import io.github.amatsukiichika.iwaram.ui.components.PageSurface
 import io.github.amatsukiichika.iwaram.ui.components.horizontalSlideSpec
+import io.github.amatsukiichika.iwaram.ui.components.pageSwitchSpec
 import io.github.amatsukiichika.iwaram.ui.components.SheetScrimState
 import io.github.amatsukiichika.iwaram.ui.components.SearchFocusEvent
 import io.github.amatsukiichika.iwaram.ui.components.SearchPhase
 import io.github.amatsukiichika.iwaram.ui.components.TOP_BAR_CONTENT_HEIGHT
 import io.github.amatsukiichika.iwaram.ui.components.reduceSearchPhase
 import io.github.amatsukiichika.iwaram.ui.browse.isActionSheet
-import io.github.amatsukiichika.iwaram.ui.browse.resetEntrancePlayed
 import io.github.amatsukiichika.iwaram.ui.browse.IwaraMeScreen
 import io.github.amatsukiichika.iwaram.ui.browse.profileRevertIndex
 import io.github.amatsukiichika.iwaram.ui.browse.authorNavPlan
@@ -439,11 +451,100 @@ private fun playerShownVideoKeyOf(video: VideoEntity?, online: IwaraVideoItem?):
 
 class MainActivity : ComponentActivity() {
 
-    /** 离开应用即清空入场动画已播标记：回到 app 后的首次刷新重新播放（同会话内划走划回不重播）。 */
-    override fun onStop() {
-        super.onStop()
-        resetEntrancePlayed()
+    /**
+     * 读取系统启动图实际画出的标志矩形，换算成标志盒子矩形（见 [SplashTimeline.markRectForGlyphBox]）。
+     * 图标视图可能在本回调那一帧还没完成布局（宽高 0）→ post 到下一拍再读一次。
+     * 只由 API 31+ 的启动图退出监听调用。
+     */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun captureSystemSplashMark(
+        view: android.window.SplashScreenView,
+        target: androidx.compose.runtime.MutableState<SplashTimeline.SplashMarkRect?>
+    ) {
+        val icon = view.iconView ?: return
+        fun read(): Boolean {
+            val w = icon.width
+            val h = icon.height
+            if (w <= 0 || h <= 0) return false
+            val iconLoc = IntArray(2)
+            icon.getLocationOnScreen(iconLoc)
+            // Compose 遮罩画布铺满 Activity 根视图：把窗口坐标换算到根视图原点。
+            val rootLoc = IntArray(2)
+            window.decorView.getLocationOnScreen(rootLoc)
+            val left = (iconLoc[0] - rootLoc[0]).toFloat()
+            val top = (iconLoc[1] - rootLoc[1]).toFloat()
+            // 图标视图若被系统整体缩放（转场动画），本地位图的像素要按视图缩放映射回屏幕。
+            val scaleX = icon.scaleX.takeIf { it > 0f } ?: 1f
+            val scaleY = icon.scaleY.takeIf { it > 0f } ?: 1f
+            // 优先逐像素量系统实际画出的白色标志；量不到（或外框比例明显不对，例如 OEM 白底板）
+            // 时按平台的 108dp 自适应图标图层绘制模型回退。
+            val glyph = measureDrawnGlyph(icon, w, h)
+            target.value = glyph
+                ?.let {
+                    SplashTimeline.markRectForGlyphBox(
+                        left = left + it.left * scaleX,
+                        top = top + it.top * scaleY,
+                        width = it.width * scaleX,
+                        height = it.height * scaleY
+                    )
+                }
+                ?: SplashTimeline.markRectForIconViewLayer(left, top, w * scaleX, h * scaleY)
+            return target.value != null
+        }
+        if (!read()) icon.post { read() }
     }
+
+    /**
+     * 把系统启动图的图标视图软件画进一张位图，量出白色标志像素的外框（图标视图本地坐标，px）。
+     *
+     * Android 16 实测：iconView 是 192dp（504px）的方框，而里面实际画出的标志只有约 70% 宽
+     * （350px）—— 系统把 `windowSplashScreenAnimatedIcon` 当成 108dp 自适应图标图层画进图标视图。
+     * 因此 iconView 的矩形不是标志的大小；量实际画出的白像素才是所见即所得。绘制异常或没有
+     * 亮像素时返回 null，由调用方回退。
+     */
+    private fun measureDrawnGlyph(
+        icon: android.view.View,
+        width: Int,
+        height: Int
+    ): SplashTimeline.SplashMarkRect? = runCatching {
+        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            icon.draw(android.graphics.Canvas(bitmap))
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            var minX = Int.MAX_VALUE
+            var minY = Int.MAX_VALUE
+            var maxX = -1
+            var maxY = -1
+            for (y in 0 until height) {
+                val row = y * width
+                for (x in 0 until width) {
+                    val c = pixels[row + x]
+                    // 白色标志像素：半透明以上且 RGB 都亮（抗锯齿边缘按 50% 覆盖算入外框）。
+                    if ((c ushr 24) >= 128 &&
+                        ((c ushr 16) and 0xff) > 200 &&
+                        ((c ushr 8) and 0xff) > 200 &&
+                        (c and 0xff) > 200
+                    ) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            if (maxX < 0) return null
+            // 像素索引 minX..maxX 覆盖的连续区间是 [minX, maxX + 1)。
+            SplashTimeline.SplashMarkRect(
+                left = minX.toFloat(),
+                top = minY.toFloat(),
+                width = (maxX - minX + 1).toFloat(),
+                height = (maxY - minY + 1).toFloat()
+            )
+        } finally {
+            bitmap.recycle()
+        }
+    }.getOrNull()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -459,11 +560,17 @@ class MainActivity : ComponentActivity() {
         val splashReleased = mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S || savedInstanceState != null
         )
+        // 系统启动图里实际画出的标志矩形（px，Compose 根视图坐标）：Android 12+ 在退出监听里
+        // 逐像素量图标视图画出的白色标志（量不到时按 108dp 图层模型回退，见
+        // [SplashTimeline.markRectForGlyphBox] / [SplashTimeline.markRectForIconViewLayer]），
+        // 任何屏幕比例下都与系统图标同大同位；其他情况保持 null，遮罩退回按屏宽比例居中。
+        val splashMarkRect = mutableStateOf<SplashTimeline.SplashMarkRect?>(null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && savedInstanceState == null) {
             // 显式标成可空：系统在本方法执行前就让启动图退出的情况下可能拿不到对象。
             val splash: SplashScreen? = splashScreen
             if (splash != null) {
                 splash.setOnExitAnimationListener { view ->
+                    captureSystemSplashMark(view, splashMarkRect)
                     view.postDelayed({
                         runCatching { view.remove() }
                         splashReleased.value = true
@@ -594,11 +701,84 @@ class MainActivity : ComponentActivity() {
                     LocalGlassSettings provides GlassSettings(glassOpacity, GlassMode.of(glassMode)),
                     LocalMainContentScrollActivity provides mainScrollActivity
                 ) {
-                    Box(Modifier.fillMaxSize()) {
-                        MainContent(vm, cvm, app, updateVm)
+                    // 抽屉出来时底页后退的「周围」用页面背景色填充（不再露出黑底），
+                    // 背景页缩小 0.94、上移 4dp、收 22dp 圆角（固定开启，不再提供开发者开关）；
+                    // 读 SheetScrimState.alpha 在绘制期：无抽屉时 alpha=0，零变换、每帧不重组。
+                    // 顶栏那一格的颜色也一起横向铺满：放在被缩放的后退页下面，宽度保持整屏，
+                    // 高度/位移跟随后退页的缩放，这样两侧露出的不再是一截窄顶栏色。
+                    // 高度 = 状态栏 + App 顶栏那一格 + 顶栏下方实测内容（药丸行 / 搜索行 / 附加行）：
+                    // 搜索栏那块也是顶栏材质，后退时两侧同样要铺 surface 而不是露出底页的 background。
+                    val density = LocalDensity.current
+                    var mainTopBarContentPx by remember { mutableIntStateOf(0) }
+                    val topBarColorHeight = with(density) {
+                        (WindowInsets.statusBars.getTop(this) + mainTopBarContentPx).toDp()
+                    } + TOP_BAR_CONTENT_HEIGHT
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(topBarColorHeight)
+                                .graphicsLayer {
+                                    val progress = SheetScrimState.alpha.coerceIn(0f, 1f)
+                                    scaleY = 1f - 0.06f * progress
+                                    translationY = -4.dp.toPx() * progress
+                                    transformOrigin = TransformOrigin(0.5f, 0f)
+                                }
+                                .background(MaterialTheme.colorScheme.surface)
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val progress = SheetScrimState.alpha.coerceIn(0f, 1f)
+                                    val frame = sheetBackdropFrame(progress)
+                                    scaleX = frame.scale
+                                    scaleY = frame.scale
+                                    translationY = frame.translationYDp.dp.toPx()
+                                    // 以顶边中点为原点：缩小时顶边不往下掉，只是两侧向内收。
+                                    transformOrigin = TransformOrigin(0.5f, 0f)
+                                    if (frame.cornerRadiusDp > 0.01f) {
+                                        shape = RoundedCornerShape(frame.cornerRadiusDp.dp)
+                                        clip = true
+                                    } else {
+                                        clip = false
+                                    }
+                                }
+                        ) {
+                            MainContent(
+                                vm = vm,
+                                cvm = cvm,
+                                app = app,
+                                updateVm = updateVm,
+                                topBarContentPx = mainTopBarContentPx,
+                                onTopBarContentHeight = { mainTopBarContentPx = it }
+                            )
+                        }
+                        // 抽屉背景遮罩：全 app 唯一一层，全屏单层黑；alpha 由 SheetScrimState 逐帧
+                        // 镜像（AppBottomSheet 的 scrim Animatable 驱动）。画在后退的底页之上、
+                        // 抽屉窗口之下 (抽屉是独立窗口，天然在所有 Activity 内容之上)。
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = sheetBackdropFrame(SheetScrimState.alpha).scrimAlpha
+                                }
+                                .background(Color.Black)
+                        )
+                        // 居中弹窗遮罩：同样画在 Activity 根层（edge-to-edge 铺满整个屏幕），
+                        // 系统状态栏 / 通知栏区域也一起压暗，不再只暗弹窗窗口自己的内容区。
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = DIALOG_SCRIM_ALPHA * DialogScrimState.alpha.coerceIn(0f, 1f)
+                                }
+                                .background(Color.Black)
+                        )
                         if (showSplash) {
                             IwaraLaunchSplash(
                                 splashReleased = splashReleased,
+                                markRect = splashMarkRect,
                                 onFinished = { showSplash = false }
                             )
                         }
@@ -606,31 +786,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    /**
-     * 管理器顶栏标题里的「共 N 个视频」。
-     *
-     * 自己订阅 [VideoViewModel.uiState]，避免 [MainContent] 顶层收集整个 UiState ——
-     * 否则每次 DB 变化 / 筛选 / 切换分类 / 搜索都要重跑整棵树（含覆盖层栈、播放页、
-     * 设置页的全部入参）。这样只有这个 Text 会重组。
-     *
-     * 用 `derivedStateOf` 只取 `size`：列表内容变了但数量没变时（例如扫描期间同一批视频被重写），
-     * 连这个 Text 都不用重组。
-     */
-    @Composable
-    private fun VideoCountText(vm: VideoViewModel, modifier: Modifier = Modifier) {
-        val uiState by vm.uiState.collectAsStateWithLifecycle()
-        val count by remember { derivedStateOf { uiState.videos.size } }
-        Text(
-            text = tr(
-                "共 $count 个视频",
-                "$count " + trCount(count, "个视频", "video", "videos")
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = modifier
-        )
     }
 
     /**
@@ -699,7 +854,15 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun MainContent(vm: VideoViewModel, cvm: IwaraClientViewModel, app: IwaraApp, updateVm: UpdateViewModel) {
+    private fun MainContent(
+        vm: VideoViewModel,
+        cvm: IwaraClientViewModel,
+        app: IwaraApp,
+        updateVm: UpdateViewModel,
+        /** 顶栏内容（药丸行 / 搜索行 / 附加行）实测高度（px）；由根部背景填充条共用同一份高度。 */
+        topBarContentPx: Int,
+        onTopBarContentHeight: (Int) -> Unit
+    ) {
         val context = this@MainActivity
         val folderPicker = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenDocumentTree()
@@ -834,8 +997,19 @@ class MainActivity : ComponentActivity() {
         // 应用内更新：启动时按「检查频率」判断是否该静默检查一次（手动检查在设置页「关于」）。
         LaunchedEffect(Unit) { updateVm.autoCheckIfDue() }
 
+        // 播放器视图预热：冷启动遮罩期间预建一份闲置 PlayerView 放进复用池，首次进入播放页
+        // 省掉整棵视图 inflate 的主线程开销（与加载时机无关，视频照常在进入时立刻装片）。
+        LaunchedEffect(Unit) {
+            delay(600)
+            runCatching { prewarmPlayerView(context) }
+        }
+
         // 底栏当前 tab；默认管理器（保持既有主界面）。
         var currentTab by remember { mutableStateOf(HomeTab.MANAGER) }
+        // 切 tab 的横滑 + 淡入（300ms / 220ms）窗口内冻结主内容背景源：两页同时在屏且都在动，
+        // 每帧重录整屏 + 模糊会和切页动画抢帧预算。只被绘制门读取，不驱动重组。
+        var tabSwitching by remember { mutableStateOf(false) }
+        var tabSettled by remember { mutableStateOf(currentTab) }
         // 本地页搜索框的三态提升到这里（MainContent 切 tab 不重建）：顶栏子树在切 tab 时会被
         //   AnimatedContent 销毁重建，页面级 remember 保不住「展开到哪儿」。rememberSaveable 让
         //   旋转屏幕后恢复成「展开无焦点」，不会一回来就弹键盘。
@@ -849,9 +1023,13 @@ class MainActivity : ComponentActivity() {
             librarySearchPhase = reduceSearchPhase(librarySearchPhase, SearchFocusEvent.TabSwitch)
             searchFocusManager.clearFocus()
             searchKeyboard?.hide()
+            if (tabSettled != currentTab) {
+                tabSettled = currentTab
+                tabSwitching = true
+                delay(340)
+                tabSwitching = false
+            }
         }
-        // 顶栏「共 N 个视频」由 TopAppBar 里的 VideoCountText 自己订阅（见该函数注释）；
-        // 若在这里收集整个 vm.uiState，每次 DB 变化 / 筛选 / 搜索都要重跑整棵树。
         // 会话状态：播放页在线互动的「关注」门控（登录态变化极少，整流收集无碍）。
         // 加载态收集已下沉进 [RefreshButton]（map 成布尔再收集），本作用域不订阅任何信息流；
         // 若在这里顶层收集各信息流整流来拼「刷新按钮旋转」布尔，任何翻页都会重跑整个函数体。
@@ -950,18 +1128,13 @@ class MainActivity : ComponentActivity() {
          */
         var playerExitPending by remember { mutableStateOf(false) }
         var playerSliding by remember { mutableStateOf(false) }
-        /**
-         * 入场滑动是否已落位（补间到 0 之后置 true；下一次全新打开时复位）。
-         *
-         * 播放页据此**延迟渲染视频画面**：滑入期间只画视频封面遮罩，不建 PlayerView；
-         * 落位后才挂载播放器画面，首帧出来前遮罩继续盖着，画面就绪后淡出。
-         * 这样 320ms 位移里既不含整页首组合、也不含 SurfaceView 首次 attach，
-         * 而用户看到的是"点一下 → 立刻滑入"，进入时是封面而不是黑屏或骨架壳。
-         */
-        var playerEntrySettled by remember { mutableStateOf(false) }
         val playerMounted = showingPlayer || playerExitPending
         // 播放页退场动画（下面的 LaunchedEffect）也要用屏宽换算"剩余距离"，声明提到它前面。
         val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+        // 预测返回已固定为「分移 · 标准曲线 · 标准 320ms」，相关开发者设置项已移除。
+        val backMotionStyle = ACTIVE_BACK_MOTION_STYLE
+        val backMotionCurve = ACTIVE_BACK_MOTION_CURVE
+        val backMotionDuration = ACTIVE_BACK_MOTION_DURATION
         /** 关闭第二个播放页后是否要恢复快照：退场动画播完再执行，避免恢复页抢在退场页前面。 */
         var restoreSavedAfterExit by remember { mutableStateOf(false) }
         /**
@@ -1021,7 +1194,6 @@ class MainActivity : ComponentActivity() {
             prs.playerStartMs = saved.startMs
             playerSeq = saved.seq
             playerBackMomentum = null
-            playerEntrySettled = true
             playerRestoredUnderOverlay = !savedPlayerUncovered(overlays, saved.seq)
             playerEntryFrom = 0f
             playerDrawShift = 0f
@@ -1080,8 +1252,6 @@ class MainActivity : ComponentActivity() {
             } finally {
                 playerSliding = false
             }
-            // 落位后才允许播放页挂 PlayerView：滑入动画里每帧只剩位移。
-            playerEntrySettled = true
         }
         // 退场单独一条：入场 effect 在关闭时也会重跑（上面的早退），不能把退场逻辑塞进去。
         LaunchedEffect(showingPlayer) {
@@ -1102,15 +1272,15 @@ class MainActivity : ComponentActivity() {
                 val exitSpec: AnimationSpec<Float> =
                     if (momentum != null && momentum.velocityFrac > 0f && momentum.progress < 1f) {
                         tween(
-                            exitDurationMs(
+                            backExitDurationMs(
                                 (1f - momentum.progress) * screenWidthPx,
                                 momentum.velocityFrac * screenWidthPx,
-                                PAGE_SLIDE_MS
+                                backMotionDuration
                             ),
-                            easing = LinearOutSlowInEasing
+                            easing = backMotionCurve.easing()
                         )
                     } else {
-                        tween(PAGE_SLIDE_MS, easing = FastOutSlowInEasing)
+                        tween(backMotionDuration.ms, easing = FastOutSlowInEasing)
                     }
                 playerSlide.animateTo(1f, exitSpec)
             } finally {
@@ -1216,7 +1386,6 @@ class MainActivity : ComponentActivity() {
                 // 再换层号。入场 effect 因此能跳过 snapTo、与作者页的让位同时开始 ——
                 // 否则页面会先以旧位移闪入一点，再被 snap 回边缘重新滑入。
                 playerEntryFrom = 1f
-                playerEntrySettled = false
                 playerDrawShift = 1f
                 playerEntryScope.launch {
                     playerSlide.snapTo(1f)
@@ -1239,8 +1408,6 @@ class MainActivity : ComponentActivity() {
                 // 否则详情列表瞬间变矮，"滚回顶部"动画会被 LazyColumn 的位置钳制吃掉（见相关推荐预取处的注释）。
                 if (!showingPlayer) {
                     prs.relatedVideos = emptyList()
-                    // 全新挂载 ⇒ 入场滑动期间先不挂视频画面（封面遮罩），落位后再渲染。
-                    playerEntrySettled = false
                 }
             }
             showingPlayer = true
@@ -1283,11 +1450,16 @@ class MainActivity : ComponentActivity() {
             animationSpec = if (coverGesturing) {
                 snap()
             } else {
-                tween(COVER_MOTION_MS, easing = FastOutSlowInEasing)
+                tween(backMotionDuration.ms, easing = FastOutSlowInEasing)
             },
             label = "cover"
         )
-        val coverShiftPx = with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
+        val coverShiftPx = backCoverShiftPx(
+            backMotionStyle,
+            screenWidthPx,
+            with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
+        )
+        val pageTransitionDensity = LocalDensity.current
 
         // ---- 底栏真磨砂的背景录制 ----
         // 主内容区把自己录进离屏层，底栏再平移对齐 + 模糊后垫在玻璃底下，形成"背后糊成一片"的磨砂。
@@ -1314,6 +1486,10 @@ class MainActivity : ComponentActivity() {
         // 用 `derivedStateOf` 而不是直接读 `cover`：`cover` 是 animateFloatAsState 的值，
         // 在组合期直接读会逐帧重组整个 MainContent；derivedStateOf 只在结果翻转时通知。
         val mainFullyCovered by remember { derivedStateOf { cover >= 1f } }
+        // 页面让位进出场（cover 在 0→1 / 1→0 途中）期间冻结主内容背景源：主内容此刻每帧都在平移
+        //   与压暗，重录整屏 + 模糊对最终画面没有收益（结束已被完全盖住 / 退出即恢复录制），
+        //   却在和过渡动画抢同一帧预算。derivedStateOf 只在两端翻转，不逐帧重组。
+        val mainCoverMoving by remember { derivedStateOf { cover > 0f && cover < 1f } }
         val backdropEnabled = barGlassConfigured && !mainFullyCovered
         // 主内容滚动活动（onCreate 下发）：任一主 tab 页在滚 / 拖滚动条时停录主内容背景源，
         // 见上面录制门取舍③。
@@ -1640,8 +1816,9 @@ class MainActivity : ComponentActivity() {
             val topBarHeight = innerPadding.calculateTopPadding()
             // 本地 / Iwara 页**悬浮顶栏内容的实测高度**（px）——
             //   由下面那条**静态材质条**量出来，再回灌给两个页面的 `topPadding`
-            //   （= 本条内容高 + [TOP_BAR_CONTENT_HEIGHT]，App 顶栏那一格）。
-            var topBarContentPx by remember { mutableIntStateOf(0) }
+            //   （= 本条内容高 + [TOP_BAR_CONTENT_HEIGHT]，App 顶栏那一格）；
+            //   高度状态提在根部（[topBarContentPx] / [onTopBarContentHeight]），
+            //   根部抽屉背景填充条据此把顶栏色一路铺到搜索行底边。
             // 顶栏占位高度（Dp）= 上面那条的实测内容高 + App 顶栏那一格（两个页面共用一份）。
             val topBarPadDp = with(LocalDensity.current) { topBarContentPx.toDp() } + TOP_BAR_CONTENT_HEIGHT
 
@@ -1673,7 +1850,11 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .nestedScroll(overscrollGate)
                     .glassContentBackdropSource(mainBackdrop) {
-                        backdropEnabled && !overscrollHold && mainScrollActivity?.isScrolling != true
+                        // 滚动、拖滚动条、页面让位进出场、切 tab 过渡期间一律停录（层保留上一帧 =
+                        // 冻结），底栏 / 顶栏继续采样旧帧；停下立刻恢复实时。
+                        backdropEnabled && !overscrollHold &&
+                            !mainCoverMoving && !tabSwitching &&
+                            mainScrollActivity?.isScrolling != true
                     }
                     .padding(top = topBarHeight)
             ) {
@@ -1699,9 +1880,12 @@ class MainActivity : ComponentActivity() {
                 val tabStateHolder = rememberSaveableStateHolder()
                 AnimatedContent(
                     targetState = currentTab,
-                    transitionSpec = horizontalSlideSpec { target, initial -> if (target.ordinal >= initial.ordinal) 1 else -1 },
+                    transitionSpec = pageSwitchSpec(pageTransitionDensity) { target, initial ->
+                        if (target.ordinal >= initial.ordinal) 1 else -1
+                    },
                     label = "tabContent"
                 ) { tab ->
+                    PageSurface() {
                     tabStateHolder.SaveableStateProvider(tab.name) {
                     when (tab) {
                         HomeTab.MANAGER -> LibraryScreen(
@@ -1762,6 +1946,7 @@ class MainActivity : ComponentActivity() {
                         HomeTab.ME -> IwaraMeScreen(cvm, navActions, bottomPadding = bottomBarHeight)
                     }
                     }
+                    }
                 }
             }
 
@@ -1793,26 +1978,18 @@ class MainActivity : ComponentActivity() {
                     solidTop = topBarHeight + TOP_BAR_CONTENT_HEIGHT
                 ) {
                     // 测量点四周无 padding ⇒ 量到的严格是"本条内容高"，不含上面那 64dp。
-                    Box(Modifier.fillMaxWidth().onSizeChanged { topBarContentPx = it.height }) {
-                        AnimatedContent(
-                            targetState = currentTab,
-                            transitionSpec = horizontalSlideSpec { target, initial ->
-                                if (target.ordinal >= initial.ordinal) 1 else -1
-                            },
-                            label = "topBarContent"
-                        ) { tab ->
-                            when (tab) {
-                                HomeTab.MANAGER -> LibraryTopBar(
-                                    vm,
-                                    searchPhase = librarySearchPhase,
-                                    onSearchEvent = { event ->
-                                        librarySearchPhase = reduceSearchPhase(librarySearchPhase, event)
-                                    }
-                                )
-                                HomeTab.VIDEO -> IwaraTopBar(cvm)
-                                HomeTab.ME -> Unit
+                    Box(Modifier.fillMaxWidth().onSizeChanged { onTopBarContentHeight(it.height) }) {
+                        // 本地 ↔ Iwara：药丸行 3 ↔ 4 变形；搜索 / 排序行常驻原位（不整条交叉淡化 →
+                        // 搜索球与排序 chip 不再出现两套半透明重影）；「我的」隐藏整组。
+                        MainTopBar(
+                            currentTab = currentTab,
+                            vm = vm,
+                            cvm = cvm,
+                            librarySearchPhase = librarySearchPhase,
+                            onLibrarySearchEvent = { event ->
+                                librarySearchPhase = reduceSearchPhase(librarySearchPhase, event)
                             }
-                        }
+                        )
                     }
                 }
 
@@ -1831,21 +2008,18 @@ class MainActivity : ComponentActivity() {
                     //   动作内容，同一格既不叠两层，切「我的」时出场的药丸栏也照旧横滑出场。
                     drawOwnMaterial = false,
                     title = {
-                        Crossfade(
-                            targetState = currentTab,
-                            animationSpec = tween(220),
-                            label = "tabTitle"
-                        ) { tab ->
-                            when (tab) {
-                                // 本地标题与数量同行，与其他页单行标题垂直对齐
-                                HomeTab.MANAGER -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(tr("本地", "Local"))
-                                    VideoCountText(vm, Modifier.padding(start = 8.dp))
-                                }
-                                HomeTab.VIDEO -> Text("Iwara")
-                                HomeTab.ME -> Text(tr("我的", "Me"))
-                            }
-                        }
+                        // 标题词「本地 / Iwara / 我的」走与药丸标签 / 排序 chip 同一套统一文字过渡（流焦）；
+                        // 方向按 tab 顺序（本地 → Iwara → 我的）镜像。
+                        MotionText(
+                            text = when (currentTab) {
+                                HomeTab.MANAGER -> tr("本地", "Local")
+                                HomeTab.VIDEO -> "Iwara"
+                                HomeTab.ME -> tr("我的", "Me")
+                            },
+                            directionKey = currentTab.ordinal,
+                            align = Alignment.CenterStart,
+                            animateWidth = true
+                        )
                     },
                     actions = {
                         // 全局筛选器入口（刷新键旁边）。
@@ -1879,7 +2053,7 @@ class MainActivity : ComponentActivity() {
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = COVER_DIM_ALPHA * cover }
+                .graphicsLayer { alpha = backCoverDimAlpha(backMotionStyle) * cover }
                 .background(Color.Black)
         )
 
@@ -1947,18 +2121,21 @@ class MainActivity : ComponentActivity() {
                 if (m != null && m.velocityFrac > 0f && m.progress < 1f) {
                     slideOutHorizontally(
                         tween(
-                            exitDurationMs(
+                            backExitDurationMs(
                                 (1f - m.progress) * screenWidthPx,
-                                m.velocityFrac * screenWidthPx
+                                m.velocityFrac * screenWidthPx,
+                                backMotionDuration
                             ),
-                            easing = LinearOutSlowInEasing
+                            easing = backMotionCurve.easing()
                         )
                     ) { it - (m.progress * screenWidthPx).roundToInt() }
                 } else {
-                    slideOutHorizontally(tween(320)) { it }
+                    slideOutHorizontally(tween(backMotionDuration.ms)) { it }
                 }
             }
         ) {
+            // key = 打开序号：退场途中重新打开设置页时重建整页状态（冻结的跟手进度不残留）。
+            key(settingsSeq) {
             SettingsScreen(
                 vm = vm,
                 updateVm = updateVm,
@@ -1985,6 +2162,7 @@ class MainActivity : ComponentActivity() {
                 // 关于页「再次查看首次引导」：清掉引导完成标记，根部分支随即重新渲染引导页。
                 onShowOnboarding = { repository.setOnboardingDone(false) }
             )
+            }
         }
 
         // ---- 播放覆盖层（置于 Scaffold 之上：真正全屏盖住底栏；本地与在线共用）----
@@ -1997,16 +2175,12 @@ class MainActivity : ComponentActivity() {
             // 反过来（播放页开在作者页之上）播放页序号更大，播放页在最上。
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(layerZ(playerSeq.takeIf { playerOnScreen }))
-                // 唯一位移源 —— 进与出都由 playerSlide 驱动（见上面的说明）。
-                // 挂载/换层当帧用 playerDrawShift 覆盖，见其声明处的说明。
-                .graphicsLayer {
-                    translationX = (playerDrawShift ?: playerSlide.value) * screenWidthPx
-                },
+                .zIndex(layerZ(playerSeq.takeIf { playerOnScreen })),
             // 入场不交给 AnimatedVisibility（它只在"可见状态由 false 变 true"时播 enter，
             // 而播放页被二级页盖住时可见状态本来就是 true，不会重播）。
             // 退场同样交给 playerSlide —— enter/exit 双双 None，
             // AnimatedVisibility 退回纯"挂载/移除"语义（挂载期由 playerMounted 控制）。
+            // 位移 / 缩放 / 裁切统一由播放页内部按当前预测返回设计绘制（与覆盖层页同一套）。
             enter = EnterTransition.None,
             exit = ExitTransition.None
         ) {
@@ -2244,8 +2418,6 @@ class MainActivity : ComponentActivity() {
                     // 每次打开都会变的层序号 → 播放页据此把预测返回的跟手位移（backProgress）清零，
                     // 避免退场被打断重进时残留位移留在屏上。
                     entryToken = playerSeq,
-                    // 入场滑动是否已落位：false 时本页只画封面遮罩、不挂 PlayerView。
-                    entrySettled = playerEntrySettled,
                     // 进度采样：被作者页盖住时点开新视频，用它快照旧视频的续播位置。
                     onPlaybackPosition = { lastPlaybackPositionMs.longValue = it },
                     onBack = { closePlayer() },
@@ -2255,6 +2427,9 @@ class MainActivity : ComponentActivity() {
                     onBackReleased = { progress, velocity ->
                         playerBackMomentum = BackMomentum(progress, velocity)
                     },
+                    // 外层入场 / 退场滑出比例（0 在屏 → 1 屏外右）：与页内跟手进度相加成总进度，
+                    // 由播放页按当前预测返回设计统一换算位移 / 缩放 / 裁切。
+                    slideFraction = { playerDrawShift ?: playerSlide.value },
                 // 进出场动画状态由单一时序源给出（playerSlide 在跑 = 在动）：
                 // enter/exit 都置 None 后 AnimatedVisibility 恒为 idle，只能读滑动本身。
                 pageAnimating = playerSliding,
@@ -2368,20 +2543,8 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        // 抽屉背景遮罩：全 app 唯一一层，Activity 全屏单层黑。抽屉浮窗全透明、只托面板；
-        // alpha 由 SheetScrimState 逐帧镜像（AppBottomSheet 的 scrim Animatable 驱动）。
-        // 归一成单层的原因：浮窗内容框与 Activity 各报各的 inset（实测 70 / 76 / 129 三个值），
-        // 两层遮罩跨窗口对边界必然出洞。alpha 在绘制相位读：动画期间每帧只重绘这一个
-        // Box（零重组）；无抽屉时恒 0，一个像素都不画。
-        Box(
-            Modifier
-                .fillMaxSize()
-                // zIndex 把 Activity 这层遮罩抬到播放页等正 zIndex 内容之上：
-                // 抽屉窗口本身在所有窗口之上，只有遮罩画在 Activity 里，不抬高就会被播放页盖住。
-                .zIndex(1_000f)
-                .graphicsLayer { alpha = 0.32f * SheetScrimState.alpha }
-                .background(Color.Black)
-        )
+        // 抽屉背景遮罩与底页后退已上移到 setContent 根部（MainContent 之外）：
+        // 遮罩必须盖在「缩小后的底页」之上而不是跟着底页一起缩，所以不再在这里画。
         }
     }
 }

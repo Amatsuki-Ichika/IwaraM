@@ -39,19 +39,19 @@ internal data class AnchorMenuFrame(
  *
  * 打开：一根阻尼弹簧把菜单面从触发区矩形撑到菜单卡，底色从透明淡入；圆角从触发区
  * 的胶囊半径收到 16dp，70ms 后才开始收。菜单内容铺满整张卡、随菜单面宽度一起缩放，
- * 不参与尺寸动画；内容透明度跟着弹簧走，模糊是"剩余进度 + 早期一个小脉冲"。
- * 菜单面本身再叠一条 190ms 的整面动态模糊（60ms 峰值 7dp）。触发区副本自带按钮的
- * 完整外观，缩成四分之一大小并淡出，像被菜单面吸进去。
+ * 不参与尺寸动画。所有动态模糊（菜单面 / 内容 / 副本）都按弹簧进度的**瞬时速度**换算
+ * （见 [MotionBlur.kt]）：静止与慢速为 0，弹簧加速伸展时才出现、慢下来就清掉。
+ * 触发区副本自带按钮的完整外观，缩成四分之一大小并淡出，像被菜单面吸进去。
  *
  * 收起：空间上是展开序列的倒放（菜单面从卡片退回触发区，下沉弧线和圆角按展开的同一
  * 空间阶段出现），时间上仍用同一根正向弹簧（先快后慢），只是把时间轴放慢到整段
  * [OPEN_SECONDS]：进度 [closeProgress] 约在 220ms 走到 1，过冲峰值（约 2.5%）在
- * 281ms，450ms 精确落定。特效按"目标/源头"对调：展开时菜单是目标（弹簧过冲回弹 +
- * 7dp 整面动态模糊），按钮副本是源头（缩小、淡出、模糊被吸收）；收起时按钮副本是
- * 目标，带着同一组弹簧过冲回弹与 7dp 动态模糊脉冲从吸入口弹回触发区，菜单面是源头，
- * 整面模糊随收缩升到 4dp、内容与底色淡出。每一层由 [closeChoreo] 按空间进度给出，
- * 端点精确落在展开首帧；打开被中途打断时从打断帧无缝接回同一条正向曲线，不跳帧、
- * 不压缩节奏。收起始终以调用方锁定的触发区矩形为端点，时间曲线与时长不随选项改变。
+ * 281ms，450ms 精确落定。特效按"目标/源头"对调：展开时菜单是目标、按钮副本是源头
+ * （缩小、淡出、速度模糊）；收起时按钮副本是目标，带着同一组弹簧过冲回弹从吸入口弹回
+ * 触发区，菜单面是源头，整面速度模糊随快速收缩出现、慢下来清掉，内容与底色淡出。
+ * 每一层由 [closeChoreo] 按空间进度给出，端点精确落在展开首帧；打开被中途打断时从打断帧
+ * 无缝接回同一条正向曲线，不跳帧、不压缩节奏。收起始终以调用方锁定的触发区矩形为端点，
+ * 时间曲线与时长不随选项改变。
  */
 internal object AnchorMenuMotion {
 
@@ -85,16 +85,17 @@ internal object AnchorMenuMotion {
     private const val COPY_SHARE = 0.25f
     private const val MENU_RADIUS = 16f
 
-    /** 打开早期叠加的整面动态模糊：60ms 达峰 7dp，190ms 归零。 */
+    /** 动态模糊全部速度驱动：按弹簧进度瞬时速度换算，静止 / 慢速为 0、快速移动才出现。 */
     private const val SURFACE_BLUR_PEAK = 7f
-    private const val SURFACE_BLUR_IN = 0.06f
-    private const val SURFACE_BLUR_OUT = 0.19f
+    private const val CONTENT_BLUR_MAX = 4.5f
+    private const val COPY_BLUR_MAX = 7f
+    private const val CLOSE_PANEL_BLUR_MAX = 4f
 
-    /** 内容模糊：基础 4dp 随弹簧清掉，另叠一个 70ms 左右的小脉冲。 */
-    private const val CONTENT_BLUR_BASE = 4f
-    private const val CONTENT_BLUR_BUMP = 1.9f
-    private const val CONTENT_BUMP_PEAK = 0.069f
-    private const val CONTENT_BUMP_SHARPNESS = 2.1f
+    /** 展开弹簧进度速度（进度 / 秒）达到满速的参考值：展开峰速约 8.8。 */
+    private const val BLUR_FULL_SPEED = 8f
+
+    /** 收起副本速度满速参考（收起峰速约 7.45）。 */
+    private const val COPY_BLUR_FULL_SPEED = 7f
 
     /** 打开时菜单面朝目标卡方向的一个短促下沉，给出空间感。 */
     private const val DIP_PEAK = 0.098f
@@ -123,10 +124,7 @@ internal object AnchorMenuMotion {
         val centerY = lerp(anchor.center.y, card.center.y, progress) + dip
 
         val contentScale = if (card.width > 0f) panelW / card.width else 1f
-        val contentBlur = sqrt(
-            (CONTENT_BLUR_BASE * (1f - settled)).pow(2) +
-                (CONTENT_BLUR_BUMP * riseAndFall(seconds, CONTENT_BUMP_PEAK, CONTENT_BUMP_SHARPNESS)).pow(2)
-        )
+        val contentBlur = openContentBlur(seconds)
         val under = min(1f, settled / COPY_SHARE)
         val copyTargetX = lerp(anchor.center.x, card.center.x, COPY_SHARE)
         val copyTargetY = lerp(anchor.center.y, card.center.y, COPY_SHARE)
@@ -148,7 +146,7 @@ internal object AnchorMenuMotion {
             copyCenter = Offset(copyX, copyY),
             copyScale = lerp(1f, COPY_SHARE, progress),
             copyAlpha = 1f - under,
-            copyBlur = CONTENT_BLUR_BASE * under,
+            copyBlur = motionBlurDp(openProgressVelocity(seconds), CONTENT_BLUR_MAX, BLUR_FULL_SPEED),
             fillProgress = (settled / 0.3f).coerceIn(0f, 1f)
         )
     }
@@ -166,6 +164,10 @@ internal object AnchorMenuMotion {
         copyBlur = 0f,
         fillProgress = 1f
     )
+
+    /** 菜单内容的速度驱动动态模糊（按展开弹簧进度瞬时速度换算；静止 / 慢速为 0）。 */
+    internal fun openContentBlur(seconds: Float): Float =
+        motionBlurDp(openProgressVelocity(seconds), CONTENT_BLUR_MAX, BLUR_FULL_SPEED)
 
     /** 打开时面板中心相对"锚点→卡片"直线的额外偏移（下沉脉冲）。 */
     fun openCenterDip(seconds: Float, anchor: Rect, card: Rect): Float {
@@ -271,12 +273,12 @@ internal object AnchorMenuMotion {
                 fillProgress = 1f
             }
             q <= 0f -> {
-                // 端点与展开首帧逐项一致（面板此时已淡出，字段枚举只为严格落点）。
+                // 端点与展开首帧逐项一致（面板此时已淡出，静止不残留模糊）。
                 panel = anchor
                 cornerRadius = triggerRadius
                 contentScale = if (card.width > 0f) anchor.width / card.width else 1f
                 contentAlpha = 0f
-                contentBlur = CONTENT_BLUR_BASE
+                contentBlur = 0f
                 surfaceBlur = 0f
                 fillProgress = 0f
             }
@@ -311,8 +313,8 @@ internal object AnchorMenuMotion {
                 contentScale = if (card.width > 0f) panelW / card.width else 1f
                 contentAlpha = q
                 contentBlur = 0f
-                // 菜单面是源头：像展开时的按钮副本那样被吸收，整面模糊随收缩升到 4dp。
-                surfaceBlur = CONTENT_BLUR_BASE * (1f - q)
+                // 菜单面是源头：像展开时的按钮副本那样被吸收，整面速度驱动模糊随快速收缩出现、慢下来清掉。
+                surfaceBlur = closeSurfaceBlur(seconds)
                 fillProgress = (q / 0.3f).coerceIn(0f, 1f)
             }
         }
@@ -333,7 +335,11 @@ internal object AnchorMenuMotion {
             copyCenter = Offset(copyX, copyY),
             copyScale = lerp(COPY_SHARE, 1f, p),
             copyAlpha = p.coerceIn(0f, 1f),
-            copyBlur = surfaceBlur(seconds),
+            copyBlur = motionBlurDp(
+                closeProgressVelocity(seconds),
+                COPY_BLUR_MAX,
+                COPY_BLUR_FULL_SPEED
+            ),
             fillProgress = fillProgress
         )
     }
@@ -389,13 +395,36 @@ internal object AnchorMenuMotion {
         return (low + high) * 0.5f
     }
 
-    private fun surfaceBlur(seconds: Float): Float {
-        if (seconds <= 0f || seconds >= SURFACE_BLUR_OUT) return 0f
-        if (seconds < SURFACE_BLUR_IN) {
-            return SURFACE_BLUR_PEAK * (seconds / SURFACE_BLUR_IN)
-        }
-        return SURFACE_BLUR_PEAK *
-            (1f - (seconds - SURFACE_BLUR_IN) / (SURFACE_BLUR_OUT - SURFACE_BLUR_IN))
+    /** 菜单展开的面板动态模糊（速度驱动；搜索槽展开复用同一条速度曲线）。 */
+    internal fun surfaceBlur(seconds: Float): Float =
+        motionBlurDp(openProgressVelocity(seconds), SURFACE_BLUR_PEAK, BLUR_FULL_SPEED)
+
+    /** 收起时面板整面动态模糊（按收起进度速度；[amount] 用于搜索槽按起始进度缩放）。 */
+    internal fun closeSurfaceBlur(seconds: Float, amount: Float = 1f): Float =
+        motionBlurDp(
+            closeProgressVelocity(seconds) * amount.coerceIn(0f, 1f),
+            CLOSE_PANEL_BLUR_MAX,
+            BLUR_FULL_SPEED
+        )
+
+    /** 展开弹簧进度速度（进度 / 秒；静止为 0）。 */
+    private fun openProgressVelocity(seconds: Float): Float =
+        springUpVelocity(seconds.coerceIn(0f, OPEN_SECONDS), OPEN_STIFFNESS, OPEN_DAMPING)
+
+    /** 收起正向弹簧的进度速度（进度 / 秒；端点静止为 0）。 */
+    private fun closeProgressVelocity(seconds: Float): Float {
+        if (seconds <= 0f || seconds >= OPEN_SECONDS) return 0f
+        return springUpVelocity(seconds * CLOSE_SPRING_SCALE, OPEN_STIFFNESS, OPEN_DAMPING) *
+            CLOSE_SPRING_SCALE / CLOSE_SPRING_END
+    }
+
+    /** 0 → 1 阻尼弹簧的速度（对秒求导，进度 / 秒）。 */
+    private fun springUpVelocity(seconds: Float, stiffness: Float, damping: Float): Float {
+        if (seconds <= 0f) return 0f
+        val natural = sqrt(stiffness)
+        val damped = natural * sqrt(1f - damping * damping)
+        val decay = damping * natural
+        return exp(-decay * seconds) * sin(damped * seconds) * stiffness / damped
     }
 
     /** 0 → 1 的阻尼弹簧（零初速）。 */

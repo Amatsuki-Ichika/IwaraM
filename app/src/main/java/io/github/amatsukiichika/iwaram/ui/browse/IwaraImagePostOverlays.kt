@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -23,10 +24,10 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -208,7 +209,7 @@ fun PostDetailOverlay(post: IwaraPostItem, cvm: IwaraClientViewModel, actions: I
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { detail.user?.let { actions.openAccountProfile(it) } }
+                modifier = Modifier.pressClickable { detail.user?.let { actions.openAccountProfile(it) } }
             ) {
                 Avatar(detail.user, 32)
                 Spacer(Modifier.size(8.dp))

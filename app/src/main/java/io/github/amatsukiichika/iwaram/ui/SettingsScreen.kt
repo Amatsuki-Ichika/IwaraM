@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -14,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,7 +30,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -39,8 +41,10 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +66,8 @@ import io.github.amatsukiichika.iwaram.ui.browse.layerStillOnScreen
 import io.github.amatsukiichika.iwaram.ui.components.AppEntryCard
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * 设置的二级分类。主页只列分类名，点进分类子页才是功能选项。
@@ -131,17 +137,30 @@ fun SettingsScreen(
     // 设置值全部收进分类子页（[CategoryPage]）按需收集；主页只剩分类入口、零收集。
 
     // 预测式返回：跟手右滑（与播放页同款，无透明度变化），越过阈值松手即退出。
+    // 动效已固定为分移 · 标准曲线 · 标准 320ms（相关开发者设置项已移除）。
+    val backMotionStyle = ACTIVE_BACK_MOTION_STYLE
+    val backMotionCurve = ACTIVE_BACK_MOTION_CURVE
+    val backMotionDuration = ACTIVE_BACK_MOTION_DURATION
+    val backMotionDensity = LocalDensity.current
     var backProgress by remember { mutableFloatStateOf(0f) }
+    // 手势取消时平滑退回原位（与主内容让位回位同一时长 / 缓动），不瞬移。
+    val backSettleScope = rememberCoroutineScope()
+    var backSettleJob by remember { mutableStateOf<Job?>(null) }
     val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
     // 被上层盖住时的让位进度（与播放页/覆盖层栈内被盖页同一套）。
-    // 让位量用固定 dp（[COVER_SHIFT_DP]，条目卡首字恰被屏缘盖住的口径）。
-    val coverShiftPx = with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
+    // 让位量按当前预测返回设计换算（分移 = 18% 屏宽，压暗 22%）。
+    val coverShiftPx = backCoverShiftPx(
+        backMotionStyle,
+        screenWidthPx,
+        with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
+    )
+    val coverDimAlpha = backCoverDimAlpha(backMotionStyle)
     // 拿 State 而不是 `by` 委托值：这个动画只在绘制相位读（graphicsLayer / drawWithContent），
     //   以及下面 derivedStateOf 的布尔判定里；在组合相位裸读会让 320ms 让位/退场动画的每一帧
     //   都重组整页设置页。
     val coverAnim = animateFloatAsState(
         targetValue = if (covered) 1f else 0f,
-        animationSpec = tween(COVER_MOTION_MS, easing = FastOutSlowInEasing),
+        animationSpec = tween(backMotionDuration.ms, easing = FastOutSlowInEasing),
         label = "settingsCover"
     )
     // 圆角自适应：动画中/跟手中/被盖让位中弧线可见（四角裁屏幕物理圆角），静止铺满收成实心直角。
@@ -153,6 +172,8 @@ fun SettingsScreen(
     // ---- 二级分类子页 ----
     // 用 plain remember（与 showDiagnostics 同理）：关掉设置页 = 状态丢弃，重开回主页。
     var openCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    // 每次点开分类自增：退场途中重新点开同一分类也拿到全新的子页状态（不残留冻结的跟手位移）。
+    var categoryToken by remember { mutableIntStateOf(0) }
     // 退场动画期间 openCategory 已是 null，内容改用 lastCategory 渲染（SideEffect 回写，无组合期写入）。
     var lastCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     SideEffect { if (openCategory != null) lastCategory = openCategory }
@@ -174,6 +195,8 @@ fun SettingsScreen(
         val velocity = BackVelocityTracker()
         try {
             flow.collect { event ->
+                backSettleJob?.cancel()
+                backSettleJob = null
                 backProgress = event.progress.coerceIn(0f, 1f)
                 velocity.onEvent(backProgress, System.nanoTime())
                 onBackProgress(backProgress)
@@ -182,11 +205,25 @@ fun SettingsScreen(
             // 交给外层 AnimatedVisibility 的滑出动画（p×w → (p+1)×w，与二级页/播放页一致）。
             // 先上报动量（冻结进度 + 松手速度），宿主的退场滑出据此按剩余距离衔接时长。
             onBackProgress(null)
-            onBackReleased(backProgress, velocity.velocity())
+            onBackReleased(backProgress, velocity.velocityAt(System.nanoTime()))
             onBack()
         } catch (e: CancellationException) {
-            backProgress = 0f
+            // 取消：从当前跟手位置平滑退回 0，主内容让位同速回位。
             onBackProgress(null)
+            backSettleJob?.cancel()
+            val start = backProgress
+            backSettleJob = backSettleScope.launch {
+                if (start <= 0.0005f) {
+                    backProgress = 0f
+                    return@launch
+                }
+                animate(
+                    initialValue = start,
+                    targetValue = 0f,
+                    animationSpec = tween(backMotionDuration.ms, easing = FastOutSlowInEasing)
+                ) { value, _ -> backProgress = value }
+                backProgress = 0f
+            }
         }
     }
 
@@ -205,7 +242,7 @@ fun SettingsScreen(
         animationSpec = if (subBackProgress != null) {
             snap()
         } else {
-            tween(COVER_MOTION_MS, easing = FastOutSlowInEasing)
+            tween(backMotionDuration.ms, easing = FastOutSlowInEasing)
         },
         label = "settingsMainCover"
     )
@@ -214,7 +251,25 @@ fun SettingsScreen(
         Modifier
             .fillMaxSize()
             // 右滑（跟手/退场）为正，被上层盖住的让位为负（左移）。作用于整层（含子页）。
-            .graphicsLayer { translationX = backProgress * screenWidthPx - coverAnim.value * coverShiftPx }
+            .graphicsLayer {
+                val p = backProgress.coerceIn(0f, 1f)
+                val state = backPageState(backMotionStyle, p)
+                translationX = state.translationFraction * screenWidthPx - coverAnim.value * coverShiftPx
+                scaleX = state.scale
+                scaleY = state.scale
+                val cornerPx = state.cornerRadiusDp * backMotionDensity.density
+                when {
+                    state.clipLeftFraction > 0.0005f -> {
+                        shape = backCurtainClipShape(state.clipLeftFraction)
+                        clip = true
+                    }
+                    cornerPx > 0.5f && p > 0.0005f -> {
+                        shape = RoundedCornerShape(cornerPx)
+                        clip = true
+                    }
+                    else -> clip = false
+                }
+            }
             // .clip 必须写在 .background 之前（背景画在裁切之外不会被裁）。
             .clip(pageShape)
             .background(MaterialTheme.colorScheme.background)
@@ -222,7 +277,7 @@ fun SettingsScreen(
             .drawWithContent {
                 drawContent()
                 if (coverAnim.value > 0.01f) {
-                    drawRect(Color.Black.copy(alpha = COVER_DIM_ALPHA * coverAnim.value))
+                    drawRect(Color.Black.copy(alpha = coverDimAlpha * coverAnim.value))
                 }
             }
     ) {
@@ -238,7 +293,7 @@ fun SettingsScreen(
                 .drawWithContent {
                     drawContent()
                     if (mainCover.value > 0.01f) {
-                        drawRect(Color.Black.copy(alpha = COVER_DIM_ALPHA * mainCover.value))
+                        drawRect(Color.Black.copy(alpha = coverDimAlpha * mainCover.value))
                     }
                 },
             containerColor = MaterialTheme.colorScheme.background,
@@ -283,6 +338,8 @@ fun SettingsScreen(
                         icon = category.icon,
                         onClick = {
                             subBackMomentum = null
+                            // 每次点开都是新的子页状态：退场途中重点同一分类也不残留冻结位移。
+                            categoryToken++
                             openCategory = category
                         }
                     )
@@ -301,20 +358,22 @@ fun SettingsScreen(
                 if (m != null && m.velocityFrac > 0f && m.progress < 1f) {
                     slideOutHorizontally(
                         tween(
-                            exitDurationMs(
+                            backExitDurationMs(
                                 (1f - m.progress) * screenWidthPx,
-                                m.velocityFrac * screenWidthPx
+                                m.velocityFrac * screenWidthPx,
+                                backMotionDuration
                             ),
-                            easing = LinearOutSlowInEasing
+                            easing = backMotionCurve.easing()
                         )
                     ) { it - (m.progress * screenWidthPx).roundToInt() }
                 } else {
-                    slideOutHorizontally(tween(320)) { it }
+                    slideOutHorizontally(tween(backMotionDuration.ms)) { it }
                 }
             }
         ) {
             (openCategory ?: lastCategory)?.let { category ->
-                key(category) {
+                // key 带每次打开的自增号：退场途中重新打开时重建整页（backProgress 从 0 开始）。
+                key(category, categoryToken) {
                     CategoryPage(
                         category = category,
                         vm = vm,

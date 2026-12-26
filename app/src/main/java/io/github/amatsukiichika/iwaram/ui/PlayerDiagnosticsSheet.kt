@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import io.github.amatsukiichika.iwaram.ui.components.PressSurface
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,27 +76,20 @@ internal fun DiagnosticsSheet(
     val copyScope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(if (standalone) 1 else 0) }
     val logs by DiagLog.lines.collectAsState()
-    // 抽屉统一走 AppBottomSheet：只有开/关两态（由组件统一保证）、
-    // 至少占屏高 70%、内容超高整页可上滑。
-    AppBottomSheet(onDismiss = onDismiss) {
+    // 统一悬浮抽屉（单行标题 + 关闭按钮）；只有开/关两态、内容超高整页可上滑。
+    AppBottomSheet(onDismiss = onDismiss, title = tr("诊断日志", "Diagnostics")) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
+                .padding(top = 2.dp)
         ) {
             PillSegmentSelector(options = listOf(tr("状态", "Status"), tr("日志", "Logs")), current = tab, onSelect = { tab = it })
             Spacer(Modifier.height(14.dp))
             if (tab == 0) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (standalone) {
-                        DiagRow(
-                            tr("说明", "About"),
-                            tr(
-                                "设置页入口只显示全局状态；播放相关项请在播放页「⋮」里查看",
-                                "The settings entry shows global status only; open ⋮ on the player page for playback details"
-                            )
-                        )
-                    } else {
+                    // 设置页入口没有播放上下文：不显示播放相关项，也不放说明小字。
+                    if (!standalone) {
                         DiagRow(
                             tr("播放源", "Source"),
                             if (isLocal) tr("本地文件", "Local file") else tr("在线", "Online") + (qualityLabel?.let { " · $it" } ?: "")
@@ -189,7 +183,7 @@ private fun DiagnosticsLogTab(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
+            PressSurface(
                 shape = RoundedCornerShape(16.dp),
                 color = cs.surfaceVariant,
                 shadowElevation = 4.dp,
@@ -209,7 +203,7 @@ private fun DiagnosticsLogTab(
                     modifier = Modifier.padding(12.dp)
                 )
             }
-            Surface(
+            PressSurface(
                 shape = RoundedCornerShape(16.dp),
                 color = cs.primary,
                 shadowElevation = 4.dp,

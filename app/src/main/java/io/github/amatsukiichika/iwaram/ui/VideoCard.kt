@@ -1,5 +1,10 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import io.github.amatsukiichika.iwaram.ui.components.PressSurface
+import io.github.amatsukiichika.iwaram.ui.components.pressCombinedClickable
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,11 +37,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Placeable
@@ -52,6 +61,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import io.github.amatsukiichika.iwaram.data.VideoEntity
 import io.github.amatsukiichika.iwaram.i18n.tr
+import io.github.amatsukiichika.iwaram.ui.browse.SkeletonBox
 import io.github.amatsukiichika.iwaram.ui.components.BILIBILI_BRAND_PINK
 import io.github.amatsukiichika.iwaram.ui.components.COVER_BADGE_DARK_TEXT
 import io.github.amatsukiichika.iwaram.ui.components.CardDateLabel
@@ -198,7 +208,7 @@ fun VideoCardContent(
     val coverBadges = videoCoverBadges(model.isPrivateBlocked, model.embedUrl, model.showLocalBadge)
     // 外嵌平台：决定角标图标，以及没有封面时整块画什么（YouTube 可从 id 取封面，其它平台画平台占位）。
     val platform = remember(model.embedUrl) { embedPlatformInfo(model.embedUrl) }
-    Card(modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+    Card(modifier = modifier.pressCombinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Column {
             Box(
                 modifier = Modifier
@@ -212,19 +222,37 @@ fun VideoCardContent(
                     EmbeddedCoverPlaceholder(platform, Modifier.matchParentSize())
                 }
                 // 拖动滚动条期间只留底色：不建 AsyncImage（省掉封面请求/解码）、不画角标。
-                if (!scrubbing && model.thumbnail != null) {
+                val thumb = model.thumbnail
+                // 封面图未到达前先铺同尺寸骨架块；到达后淡入替换，文字 / 布局不跳。
+                var coverLoaded by remember(thumb) { mutableStateOf(false) }
+                var coverFailed by remember(thumb) { mutableStateOf(false) }
+                val coverFade by animateFloatAsState(
+                    targetValue = if (coverLoaded) 1f else 0f,
+                    animationSpec = tween(180),
+                    label = "videoCoverFade"
+                )
+                if (!scrubbing && thumb != null) {
                     AsyncImage(
                         // 网格卡片**显式关掉 crossfade** —— Coil 2 默认开 100ms 渐变，
                         //   双列网格快速滑动时几十个渐变同时在跑，是可见的掉帧来源；
                         //   详情页那类单张图仍走全局默认（保留淡入）。
                         model = ImageRequest.Builder(LocalContext.current)
-                            .data(model.thumbnail)
+                            .data(thumb)
                             .crossfade(false)
                             .build(),
                         contentDescription = model.title,
-                        modifier = Modifier.matchParentSize(),
-                        contentScale = ContentScale.Crop
+                        modifier = Modifier.matchParentSize()
+                            .graphicsLayer { alpha = coverFade },
+                        contentScale = ContentScale.Crop,
+                        onSuccess = { coverLoaded = true },
+                        onError = { coverFailed = true }
                     )
+                    if (!coverFailed && coverFade < 1f) {
+                        SkeletonBox(
+                            Modifier.matchParentSize().graphicsLayer { alpha = 1f - coverFade },
+                            RoundedCornerShape(0.dp)
+                        )
+                    }
                 }
                 // 左上角：「本地」药丸 + 「私密 / 外嵌」角标（本地已下载的条目只有「本地」）。
                 //   同一行排列：最多两枚（已下载时没有私密/外嵌），小卡片下也放得下。
@@ -290,7 +318,7 @@ fun VideoCardContent(
                             overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = if (onAuthorClick != null) {
-                                Modifier.clickable(onClick = onAuthorClick)
+                                Modifier.pressClickable(onClick = onAuthorClick)
                             } else {
                                 Modifier
                             }
@@ -477,7 +505,7 @@ fun String?.splitTags(): List<String> =
 fun TagChip(text: String, onClick: () -> Unit, maxWidth: Dp? = null) {
     // 取消 Material3 默认的 48dp 最小点击区域，避免 tag 之间过空。
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
+        PressSurface(
             onClick = onClick,
             shape = MaterialTheme.shapes.small,
             // "比卡片底色稍深一档"的派生色（本地卡 / 在线卡 / 播放页详情三处共用本实现）。

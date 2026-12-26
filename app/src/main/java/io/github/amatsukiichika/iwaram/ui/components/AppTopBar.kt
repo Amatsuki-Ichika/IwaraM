@@ -50,7 +50,7 @@ val TOP_BAR_CONTENT_HEIGHT = 64.dp
  * 文案样式与 M3 对齐：标题槽位下发 `titleLarge`（+ `onSurface` 内容色，动作区的图标 tint
  * 走 `LocalContentColor`），使 Crossfade 标题与图标观感与原来一致。
  *
- * @param title 左侧标题（调用方用 Crossfade 切换各 tab 的标题；「本地」那一版自带数量文字）
+ * @param title 左侧标题（调用方用 `MotionText` 切换各 tab 的标题；「本地」那一版自带数量文字）
  * @param actions 右侧动作区（筛选入口 + 刷新按钮）
  */
 @Composable

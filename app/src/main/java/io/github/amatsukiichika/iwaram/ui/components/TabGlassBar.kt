@@ -1,15 +1,14 @@
 package io.github.amatsukiichika.iwaram.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import android.os.Build
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -28,12 +26,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import io.github.amatsukiichika.iwaram.ui.DiagLog
 import androidx.compose.ui.Alignment
@@ -43,12 +42,13 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -123,7 +123,7 @@ internal const val GLASS_STRETCH_SPAN_PX = 300f
 
 /**
  * 分段的内边距常量 —— 与内容 Row 的 padding **同一来源**。
- * 解析式段位（segBounds）与命中测试（hoverSegment 调用处）都从这里推导，
+ * 解析式段位（segBounds）与拖动命中测试（按同一组段框）都从这里推导，
  * 保证"吸附目标 / 命中网格 / 视觉分段"三者逐像素一致，避免各写一份数字漂移。
  * 取值 4dp 与纵向内缩相等，让玻璃栏的圆帽圆心（距栏边 barH/2 = 30.06dp）
  * 与选中药丸的圆帽圆心（内缩 + pillH/2 = 4 + 26.06 = 30.06dp）**重合** = 同心圆
@@ -250,74 +250,77 @@ fun TabGlassBar(
     // 段位用**解析式**（纯函数 [segmentBounds]，宽度来自 onSizeChanged）。
     val barWidthPx = remember { mutableIntStateOf(0) }
     val barWidthDp = with(density) { barWidthPx.intValue.toDp() }
-    val segLeftPx = with(density) { SEGMENT_INSET_DP.toPx() }
     val segBounds: List<GlassPillBounds> = segmentBounds(barWidthDp, barHeight, items.size)
 
-    // ---- 长按拖动微反馈状态 ----
+    // ---- 共享药丸指示器（与 PillSelector 同一个模块：浮掠 + 速度驱动动态模糊、同一套拖选）----
+    val scope = rememberCoroutineScope()
+    val indicator = remember { PillIndicatorState() }
+    val segBoundsPx: List<PillBox> = segBounds.map { b ->
+        PillBox(
+            b.x.value * density.density,
+            b.y.value * density.density,
+            b.w.value * density.density,
+            b.h.value * density.density
+        )
+    }
+    val selectedBoxDp = segBounds.getOrNull(selected)?.let {
+        PillBox(it.x.value, it.y.value, it.w.value, it.h.value)
+    }
+    val selectedBoxDpNow = rememberUpdatedState(selectedBoxDp)
+    // 选中段变化（点击 / 拖动松手）：指示器从当前位置浮掠到新段。
+    LaunchedEffect(selected, barWidthPx.intValue) {
+        selectedBoxDp?.let { indicator.animateTo(it) }
+    }
+
+    // ---- 按压反馈：按下 / 长按实时缩小并向屏幕内微倾（拖动拉伸仍走下面延续多版本的旧逻辑）----
+    var barPressed by remember { mutableStateOf(false) }
+    var touchNorm by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
+    // 按下快速起压；按住后 hold 缓慢爬升（长按越压越深）；松手都用同一条强调曲线收回。
+    val pressNow = animateFloatAsState(
+        targetValue = if (barPressed) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (barPressed) 80 else 220,
+            easing = if (barPressed) FastOutSlowInEasing else SheetEase
+        ),
+        label = "barPress"
+    )
+    val holdNow = animateFloatAsState(
+        targetValue = if (barPressed) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (barPressed) 520 else 160,
+            easing = if (barPressed) FastOutSlowInEasing else SheetEase
+        ),
+        label = "barHold"
+    )
+
+    // ---- 拖动微反馈状态（整条跟手 / 拉伸形变归底栏自己；跨段命中 / 死区 / 触觉走共享模块）----
     var dragging by remember { mutableStateOf(false) }
     var rawDx by remember { mutableFloatStateOf(0f) }
     var rawDy by remember { mutableFloatStateOf(0f) }
     var hoverIndex by remember { mutableIntStateOf(-1) }
-    // 拖动中手指的 x（栏内 px）；NaN = 不在拖动（药丸走吸附位）。
-    var fingerX by remember { mutableFloatStateOf(Float.NaN) }
 
     val maxShiftX = with(density) { 8.dp.toPx() }
     val maxShiftY = with(density) { 5.dp.toPx() }
-    val deadZone = with(density) { 4.dp.toPx() }
+    val deadZoneDp = 4f
 
-    // 跟手/回弹共用一条 spring：拖动中目标每帧变 → 追随有迟滞（粘滞感）；松手目标 0 → 回弹归零。
+    // 跟手/回弹共用一条 spring（延续多版本的底栏拉伸）：拖动中目标每帧变 → 追随有迟滞（粘滞感）；
+    // 松手目标 0 → 回弹归零。
     val followSpec: FiniteAnimationSpec<Float> = if (dragging) {
         spring(dampingRatio = 0.75f, stiffness = 380f)
     } else {
         spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
     }
-    val followX by animateFloatAsState(rawDx, followSpec, label = "glassFollowX")
-    val followY by animateFloatAsState(rawDy, followSpec, label = "glassFollowY")
+    val followXState = animateFloatAsState(rawDx, followSpec, label = "glassFollowX")
+    val followYState = animateFloatAsState(rawDy, followSpec, label = "glassFollowY")
 
     val kx = glassTrackingFactor(GLASS_BAR_TRACKING)
-    val shiftX = glassClamp(followX * kx, maxShiftX)
-    val shiftY = glassClamp(followY * (kx * 0.6f), maxShiftY)
-    val stretch = glassStretch(followX / GLASS_STRETCH_SPAN_PX, glassDeformPeak(GLASS_BAR_DEFORM))
-    // 两层处理 ——
-    //   ① 形变峰值较大（GLASS_BAR_DEFORM 0.6，24dp 图标上才看得出来）；
-    //      刻度上的 scale 在**父层**，图标/文字/药丸都在里面 ⇒ 本来就会一起拉伸。
-    //   ② 再给内容加一点**滞后**：框体先动、里面的东西略微跟不上（有上限，不会看起来错位）
-    //      —— 这才是"拉扯感"的来源；只靠等比缩放，肉眼只会觉得"整条放大了一点点"。
+    // 内容层滞后的上限（px）；拖动中在绘制期读 followXState，不再逐帧重组整条底栏。
     val contentLagPx = with(density) { CONTENT_LAG_DP.toPx() }
-    val contentLag = glassClamp(-followX * 0.05f, contentLagPx)
 
-    // 药丸点亮/吸附的目标段：拖动中 = 手指命中的段（死区防抖），松手 = 选中段。
-    val pillIndex = if (dragging && hoverIndex >= 0) hoverIndex else selected
-    val target = segBounds.getOrNull(pillIndex)
-    // 药丸**首次落位不动画** —— segBounds 由 barWidthPx 推导（onSizeChanged
-    //   布局后才有），首帧为空 ⇒ 否则药丸会从 0dp 弹到真实段位（冷启动可见）。首次拿到目标位 snap，
-    //   之后的切换/拖动吸附照旧 spring。
-    var pillPlaced by remember { mutableStateOf(false) }
-    SideEffect { if (target != null) pillPlaced = true }
-    val pillSpec: FiniteAnimationSpec<Dp> = when {
-        dragging -> snap()
-        !pillPlaced -> snap()
-        else -> spring(dampingRatio = 0.85f, stiffness = 800f)
+    fun dragBoxFor(centerDp: Float, hover: Int): PillBox? {
+        val b = segBounds.getOrNull(hover) ?: return null
+        return PillBox(centerDp - b.w.value / 2f, b.y.value, b.w.value, b.h.value)
     }
-    val pillW by animateDpAsState(target?.w ?: 0.dp, pillSpec, label = "glassPillW")
-    val pillH by animateDpAsState(target?.h ?: 0.dp, pillSpec, label = "glassPillH")
-    val pillY by animateDpAsState(target?.y ?: 0.dp, pillSpec, label = "glassPillY")
-    // 拖动中药丸**中心连续跟手指**（clamp 在栏内防出圆角）；松手吸附回段位。
-    //   夹取的右边界约束是"药丸**整宽** + 边距都在栏内"：`left ≤ barW − pillW − margin`。
-    //   若误写成 `coerceIn(margin, barW − half − margin)`（把 `half` 当边距减了一次），
-    //   右侧允许溢出的量约为 `half − margin`，表现为左侧"被顶死"、右侧却能拖出去的不对称。
-    // px 域计算再转 dp（Dp 只有 coerceAtLeast/AtMost，没有 coerceIn）。
-    val pillX: Dp = when {
-        dragging && !fingerX.isNaN() && pillW > 0.dp -> with(density) {
-            val halfPx = pillW.toPx() / 2
-            val marginPx = 2.dp.toPx()
-            // 药丸左缘的取值范围：左 ≥ margin，右 ≤ barW − pillW − margin（栏内留 2dp）。
-            val maxLeft = (barWidthPx.intValue - pillW.toPx() - marginPx).coerceAtLeast(marginPx)
-            (fingerX - halfPx).coerceIn(marginPx, maxLeft).toDp()
-        }
-        else -> target?.x ?: 0.dp
-    }
-    val pillXAnimated by animateDpAsState(pillX, pillSpec, label = "glassPillX")
 
     Box(modifier) {
         Box(
@@ -333,11 +336,30 @@ fun TabGlassBar(
                 //   形变彻底消失（MainContentBackdrop 更是直接忽略该参数）。
                 //   ⇒ 用外层 graphicsLayer；layerBlock 参数不再传。
                 .graphicsLayer {
+                    val fx = followXState.value
+                    val fy = followYState.value
+                    val shiftX = glassClamp(fx * kx, maxShiftX)
+                    val shiftY = glassClamp(fy * (kx * 0.6f), maxShiftY)
+                    val stretch = glassStretch(fx / GLASS_STRETCH_SPAN_PX, glassDeformPeak(GLASS_BAR_DEFORM))
+                    // 按压反馈：中心缩小 + 按位置向屏幕内微倾（长按稍微加深），不改变旧拉伸的手感。
+                    val press = pressNow.value.coerceIn(0f, 1f)
+                    val holdBoost = 1f + 0.45f * holdNow.value
+                    val densityScale = this.density
+                    val pressFrame = pressMorphFrame(
+                        press = press,
+                        touchXNorm = touchNorm.x,
+                        touchYNorm = touchNorm.y,
+                        widthDp = if (this.size.width > 0) this.size.width / densityScale else 240f,
+                        heightDp = if (this.size.height > 0) this.size.height / densityScale else 52f
+                    )
                     translationX = shiftX
                     translationY = shiftY
-                    scaleX = 1f + stretch
-                    scaleY = 1f - stretch * 0.6f
+                    rotationX = pressFrame.rotationXDeg * holdBoost
+                    rotationY = pressFrame.rotationYDeg * holdBoost
+                    scaleX = (1f + stretch) * (1f - (1f - pressFrame.scaleX) * holdBoost)
+                    scaleY = (1f - stretch * 0.6f) * (1f - (1f - pressFrame.scaleY) * holdBoost)
                     transformOrigin = TransformOrigin(0.5f, 1f)
+                    cameraDistance = 32f * densityScale
                 }
                 // 单层黑色柔影：只给"悬浮深度"，不带任何色相 —— 此前的双层主色调柔光，
                 //   环境光分量沿药丸外缘绕一圈，深色主题下是一圈可见的主色光环，
@@ -381,55 +403,82 @@ fun TabGlassBar(
                     }
                 )
                 .onSizeChanged { barWidthPx.intValue = it.width }
-                .pointerInput(items.size) {
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            dragging = true
-                            rawDx = 0f
-                            rawDy = 0f
-                            fingerX = offset.x
-                            // 命中网格扣掉内边距 —— 视觉分段在 [SEGMENT_INSET_DP, barW − SEGMENT_INSET_DP] 里均分，
-                            //   不扣的话每段命中区整体偏移且宽度略胖。
-                            hoverIndex = hoverSegment(
-                                offset.x - segLeftPx,
-                                (barWidthPx.intValue - 2 * segLeftPx).toInt().coerceAtLeast(0),
-                                items.size, 0f, -1
-                            )
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            rawDx += change.position.x - change.previousPosition.x
-                            rawDy += change.position.y - change.previousPosition.y
-                            fingerX = change.position.x
-                            val hit = hoverSegment(
-                                change.position.x - segLeftPx,
-                                (barWidthPx.intValue - 2 * segLeftPx).toInt().coerceAtLeast(0),
-                                items.size, deadZone, hoverIndex
-                            )
-                            if (hit != hoverIndex) {
-                                hoverIndex = hit
-                                // compose-ui 1.7.3 无 SegmentTick，TextHandleMove 同为轻刻度感。
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                // 手指按下 / 长按 / 移动 → 记录按压位置与按住时长（不消费事件，点按仍交给下面的子项）。
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial
+                        )
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        touchNorm = Offset(
+                            (down.position.x / w).coerceIn(0f, 1f),
+                            (down.position.y / h).coerceIn(0f, 1f)
+                        )
+                        barPressed = true
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                touchNorm = Offset(
+                                    (change.position.x / w).coerceIn(0f, 1f),
+                                    (change.position.y / h).coerceIn(0f, 1f)
+                                )
                             }
-                        },
-                        onDragEnd = {
-                            val hit = hoverIndex
-                            dragging = false
-                            hoverIndex = -1
-                            rawDx = 0f
-                            rawDy = 0f
-                            fingerX = Float.NaN
-                            if (hit in items.indices) onSelect(hit)
-                        },
-                        onDragCancel = {
-                            dragging = false
-                            hoverIndex = -1
-                            rawDx = 0f
-                            rawDy = 0f
-                            fingerX = Float.NaN
+                        } finally {
+                            barPressed = false
                         }
-                    )
+                    }
                 }
+                // 拖动选段：与 PillSelector 共用同一套命中 / 死区 / 触觉（Initial 阶段识别，不被子项吃掉）。
+                .pillDragSelect(
+                    boxes = { segBoundsPx },
+                    currentIndex = { selected },
+                    enabled = items.size > 1,
+                    direct = true,
+                    deadZoneDp = deadZoneDp,
+                    haptic = haptic,
+                    onDragStart = { centerPx, hover ->
+                        dragging = true
+                        rawDx = 0f
+                        rawDy = 0f
+                        hoverIndex = hover
+                        dragBoxFor(centerPx / density.density, hover)?.let { indicator.beginDrag(it) }
+                    },
+                    onDragMove = { centerPx, hover, dx, dy ->
+                        rawDx += dx
+                        rawDy += dy
+                        hoverIndex = hover
+                        dragBoxFor(centerPx / density.density, hover)?.let { indicator.updateDrag(it) }
+                    },
+                    onDragEnd = { hit ->
+                        dragging = false
+                        hoverIndex = -1
+                        rawDx = 0f
+                        rawDy = 0f
+                        val start = indicator.dragBox()
+                        val box = segBounds.getOrNull(hit)?.let {
+                            PillBox(it.x.value, it.y.value, it.w.value, it.h.value)
+                        }
+                        if (start != null && box != null) {
+                            indicator.endDrag(start, box, scope)
+                        }
+                        if (hit in items.indices) onSelect(hit)
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        hoverIndex = -1
+                        rawDx = 0f
+                        rawDy = 0f
+                        val start = indicator.dragBox()
+                        val back = selectedBoxDpNow.value
+                        if (start != null && back != null) {
+                            indicator.endDrag(start, back, scope)
+                        }
+                    }
+                )
         ) {
             // ---- 底色 + 叠加色相（全部来自 [glassMaterialFor]）----
             // 液态玻璃档下这层罩画在 drawBackdrop 的折射/模糊结果**之上**
@@ -442,15 +491,12 @@ fun TabGlassBar(
                         material.tints.forEach { drawRect(color = it) }
                     }
             )
-            if (target != null) {
-                Box(
-                    Modifier
-                        .offset(x = pillXAnimated, y = pillY)
-                        .size(width = pillW, height = pillH)
-                        .clip(RoundedCornerShape(50))
-                        .background(cs.primary.copy(alpha = 0.15f))
-                )
-            }
+            // 选中高亮指示器：与固定药丸条共用同一模块（同一套帧函数 + 拖动跟手）。
+            PillIndicatorBox(
+                state = indicator,
+                cornerRadius = 50.dp,
+                color = cs.primary.copy(alpha = 0.15f)
+            )
             // 上下 4dp 内缩：药丸撑满选项高度（TG 同款），段 bounds 即药丸目标位。
             Row(
                 modifier = Modifier
@@ -460,7 +506,7 @@ fun TabGlassBar(
                     // 内容层**滞后**（框体先动、内容略跟不上）—— 见 [CONTENT_LAG_DP]。
                     //   缩放（形变）由父层统一施加，所以图标/文字/药丸与框体是"一致"地拉伸的；
                     //   这里只额外加一点位移滞后，让"拉扯"看得见。
-                    .graphicsLayer { translationX = contentLag }
+                    .graphicsLayer { translationX = glassClamp(-followXState.value * 0.05f, contentLagPx) }
                     // 内边距走常量 —— segBounds 与命中测试共用同一来源（防数字漂移）。
                     .padding(horizontal = SEGMENT_INSET_DP, vertical = SEGMENT_INSET_VERTICAL_DP),
                 verticalAlignment = Alignment.CenterVertically

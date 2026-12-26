@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,7 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
-import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -201,7 +202,7 @@ private fun SectionMarkerCell(
     Box(
         modifier = modifier
             .width(16.dp)
-            .clickable(onClick = onClick)
+            .pressClickable(onClick = onClick)
             .padding(vertical = 1.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -278,7 +279,7 @@ private fun ScrollBubble(visible: Boolean, label: () -> String, modifier: Modifi
  * 才交还绘制权 —— 否则拇指会在松手瞬间跳回列表真实进度，表现为"松手回跳"。
  *
  * @param progress           0f..1f 当前滚动比例（调用方从 state 派生；只在绘制/指针相位读）
- * @param thumbSpanFraction  拇指长度占轨道比例（≈可见单位占总单位，0.05..1）
+ * @param thumbSpanFraction  拇指长度占轨道比例（= 视口高 ÷ 内容总高，0.05..1）
  * @param isScrolling        是否正在滚动（含惯性），驱动显隐
  * @param onScrollToFraction 点击轨道时回调目标比例（0f..1f）
  * @param onDragProgress     拖动进度回调 —— 拖动中每帧给 0f..1f、结束/取消给
@@ -435,156 +436,140 @@ fun FastScrollbarBasic(
 private const val THUMB_SPAN_DEAD_BAND = 0.004f
 
 /**
- * 比例 →"折叠单位"行号（与 [ScrollGeometry.seekTarget] 的整数部分同轴，但不受 itemsPerUnit 展开影响）。
- */
-private fun ScrollGeometry.unitAt(fraction: Float): Int {
-    val span = scrollSpanUnits
-    if (span <= 0f) return 0
-    return floor(fraction.coerceIn(0f, 1f) * span).toInt()
-}
-
-/** 内容行数（通栏头条目之外的条目，按列折算成行）。 */
-private fun contentRowCount(totalItems: Int, headerItemCount: Int, columns: Int): Int {
-    val cols = columns.coerceAtLeast(1)
-    val contentItems = (totalItems - headerItemCount).coerceAtLeast(0)
-    return (contentItems + cols - 1) / cols
-}
-
-/** 通栏头折算成的"单位数"：总单位数 − 内容行/条目数（headerScrollGeometry 的折叠口径）。 */
-private fun foldedHeaderUnits(geometry: ScrollGeometry, contentUnits: Int): Int =
-    (geometry.totalUnits - contentUnits).coerceAtLeast(0)
-
-/**
- * 网格滚动条几何：有通栏头时把网格**按行合成**后交给 [headerScrollGeometry]（它的单位是行/条目，
- * 直接喂多列网格会把"每行 2 条"当"每单位 1 条"算）；没有通栏头时沿用原来的网格行几何。
+ * 网格滚动条几何：读当前可见项，把「通栏头 / 首个可见内容行 / 行高 / 行距 / contentPadding」
+ * 交给纯函数 [gridScrollGeometry]。列数 = `maxSpan`、行距 = `mainAxisItemSpacing`，全部取
+ * 布局实测值 —— 滚动条位置与真实格子逐像素对应，不靠估算。
  */
 private fun LazyGridState.scrollbarGeometry(headerItemCount: Int, headerHeightPx: () -> Int): ScrollGeometry? {
     val li = layoutInfo
-    val headerPx = if (headerItemCount > 0) headerHeightPx() else 0
-    if (headerItemCount <= 0 || headerPx <= 0) {
-        // 无通栏头：保持原网格（按行）几何 —— headerScrollGeometry 的单位是列表条目，
-        //   多列网格直接传会把行数算错（进度/拇指都会偏）。
-        val first = li.visibleItemsInfo.firstOrNull() ?: return null
-        val last = li.visibleItemsInfo.lastOrNull() ?: return null
-        return gridScrollGeometry(
-            totalItems = li.totalItemsCount,
-            firstRow = first.row,
-            lastRow = last.row,
-            columns = li.visibleItemsInfo.maxOf { it.column } + 1,
-            firstRowTopPx = first.offset.y,
-            rowHeightPx = first.size.height,
-            beforePad = li.beforeContentPadding,
-            afterPad = li.afterContentPadding,
-            viewportMainAxisPx = li.viewportSize.height
-        )
-    }
     val visible = li.visibleItemsInfo
     if (visible.isEmpty()) return null
-    val columns = (visible.maxOfOrNull { it.column } ?: 0) + 1
-    val contentRows = contentRowCount(li.totalItemsCount, headerItemCount, columns)
-    // 可见项按"折叠行"分组：通栏头 = 第 0 行，内容第 k 行 = 1 + k。
-    //   行高取该行可见条目的最大高度（行高均匀时精确，末行残留条目不会把整行算矮）。
-    val rowHeights = LinkedHashMap<Int, Int>()
-    var firstRow = -1
+    val headerCount = headerItemCount.coerceAtLeast(0)
+    val columns = li.maxSpan.coerceAtLeast(1)
+    var headerVisible = false
+    var headerTop = Int.MAX_VALUE
+    var headerItemHeight = 0
+    var minContentIndex = Int.MAX_VALUE
+    var minContentTop = 0
+    var maxContentIndex = -1
+    var maxContentTop = 0
+    var heightSum = 0L
+    var heightCount = 0
     for (v in visible) {
-        val row = if (v.index < headerItemCount) 0 else 1 + (v.index - headerItemCount) / columns
-        if (firstRow < 0 || row < firstRow) firstRow = row
-        val h = if (row == 0) headerPx else v.size.height
-        if (h > (rowHeights[row] ?: 0)) rowHeights[row] = h
+        if (v.index < headerCount) {
+            headerVisible = true
+            if (v.offset.y < headerTop) headerTop = v.offset.y
+            if (v.size.height > headerItemHeight) headerItemHeight = v.size.height
+        } else {
+            if (v.index < minContentIndex) {
+                minContentIndex = v.index
+                minContentTop = v.offset.y
+            }
+            if (v.index > maxContentIndex) {
+                maxContentIndex = v.index
+                maxContentTop = v.offset.y
+            }
+            heightSum += v.size.height
+            heightCount++
+        }
     }
-    if (firstRow < 0) return null
-    // scrollOffset：头还在视口里时 = 头被滚出的像素；头已滚出时 = 首内容行的行内偏移。
-    //   注意 LazyGridLayoutInfo 不提供 firstVisibleItemScrollOffset（只有 *State 才有），
-    //   这里按"首个可见项的 −offset.y"取，语义与 layoutInfo 的 scrollOffset 一致。
-    val firstOffset = if (firstRow == 0) {
-        val headerItem = visible.firstOrNull { it.index < headerItemCount } ?: return null
-        (-headerItem.offset.y).coerceAtLeast(0)
+    if (heightCount == 0) return null
+    val measuredHeader = if (headerCount > 0) headerHeightPx() else 0
+    val headerHeight = when {
+        headerCount <= 0 -> 0
+        measuredHeader > 0 -> measuredHeader
+        else -> headerItemHeight
+    }
+    val spacing = li.mainAxisItemSpacing.coerceAtLeast(0)
+    val minRow = (minContentIndex - headerCount) / columns
+    val maxRow = (maxContentIndex - headerCount) / columns
+    val averageHeight = (heightSum.toFloat() / heightCount).roundToInt().coerceAtLeast(1)
+    // 行距已由 mainAxisItemSpacing 给出；可见 ≥2 行时再用相邻行顶实测出行高（跨行高不均时更准）。
+    val rowHeight = if (maxRow > minRow) {
+        val measuredPitch = (maxContentTop - minContentTop).toFloat() / (maxRow - minRow)
+        (measuredPitch - spacing).roundToInt().coerceAtLeast(1)
     } else {
-        val firstContent = visible.firstOrNull { it.index >= headerItemCount } ?: return null
-        (-firstContent.offset.y).coerceAtLeast(0)
+        averageHeight
     }
-    val sizes = ArrayList<Int>(rowHeights.size)
-    for (row in rowHeights.keys.sorted()) {
-        if (row >= firstRow) sizes.add(rowHeights.getValue(row))
-    }
-    return headerScrollGeometry(
-        firstVisibleItemIndex = firstRow,
-        firstVisibleItemScrollOffset = firstOffset,
-        headerHeightPx = headerPx,
-        // 合成后"通栏头"只占一行：头内若由多个 item 拼成，已按实测总高合并。
-        headerItemCount = 1,
-        visibleItemSizesPx = sizes,
-        totalItemCount = 1 + contentRows,
-        viewportHeightPx = li.viewportSize.height
+    return gridScrollGeometry(
+        totalItems = li.totalItemsCount,
+        columns = columns,
+        headerItemCount = headerCount,
+        headerHeightPx = headerHeight,
+        headerVisible = headerVisible,
+        headerTopOffsetPx = if (headerVisible) headerTop else 0,
+        firstContentRow = minRow,
+        firstContentRowTopOffsetPx = minContentTop,
+        rowHeightPx = rowHeight,
+        spacingPx = spacing,
+        beforePaddingPx = li.beforeContentPadding,
+        afterPaddingPx = li.afterContentPadding,
+        viewportPx = li.viewportSize.height
     )
 }
 
-/**
- * 列表滚动条几何：直接交给 [headerScrollGeometry]（无通栏头或头高还没量到时，它会自动退化成
- * 等价的列表几何，调用方不必分支）。
- */
+/** 列表滚动条几何（单位 = 条目；口径同网格，全部取 layoutInfo 实测值）。 */
 private fun LazyListState.scrollbarGeometry(headerItemCount: Int, headerHeightPx: () -> Int): ScrollGeometry? {
     val li = layoutInfo
-    // firstVisibleItemIndex / firstVisibleItemScrollOffset 只有 *State 才有（layoutInfo 不提供），
-    //   语义与 headerScrollGeometry 的参数一致：首项下标 + 被滚出视口的像素。
-    return headerScrollGeometry(
-        firstVisibleItemIndex = firstVisibleItemIndex,
-        firstVisibleItemScrollOffset = firstVisibleItemScrollOffset,
-        headerHeightPx = if (headerItemCount > 0) headerHeightPx() else 0,
-        headerItemCount = headerItemCount,
-        visibleItemSizesPx = li.visibleItemsInfo.map { it.size },
-        totalItemCount = li.totalItemsCount,
-        viewportHeightPx = li.viewportSize.height
-    )
-}
-
-/**
- * 点击轨道：比例 →（条目下标, 条目内像素偏移）。
- * 通栏头几何给的是"折叠行号"，这里先减掉头折算行、再按列展开回条目下标。
- */
-private fun LazyGridState.seekFor(
-    geometry: ScrollGeometry,
-    fraction: Float,
-    headerItemCount: Int,
-    headerHeightPx: () -> Int
-): Pair<Int, Int> {
-    val seek = geometry.seekTarget(fraction)
-    val headerPx = if (headerItemCount > 0) headerHeightPx() else 0
-    if (headerItemCount <= 0 || headerPx <= 0) return seek
-    val li = layoutInfo
-    val columns = if (li.visibleItemsInfo.isNotEmpty()) li.visibleItemsInfo.maxOf { it.column } + 1 else 1
-    val headerUnits = foldedHeaderUnits(geometry, contentRowCount(li.totalItemsCount, headerItemCount, columns))
-    // 头内也要保留整行偏移：只取 seek.second 会丢掉 floor 的部分，落点离手指差出好几行。
-    return geometry.foldedSeekTarget(
-        unit = geometry.unitAt(fraction),
-        offsetPxInUnit = seek.second,
-        headerUnits = headerUnits,
-        headerItemCount = headerItemCount,
-        itemsPerRow = columns,
-        headerHeightPx = headerPx
-    )
-}
-
-/** 列表版 [seekFor]：单位 = 条目，头折算行减掉后直接就是条目下标。 */
-private fun LazyListState.seekFor(
-    geometry: ScrollGeometry,
-    fraction: Float,
-    headerItemCount: Int,
-    headerHeightPx: () -> Int
-): Pair<Int, Int> {
-    val seek = geometry.seekTarget(fraction)
-    val headerPx = if (headerItemCount > 0) headerHeightPx() else 0
-    if (headerItemCount <= 0 || headerPx <= 0) return seek
-    val contentItems = (layoutInfo.totalItemsCount - headerItemCount).coerceAtLeast(0)
-    val headerUnits = foldedHeaderUnits(geometry, contentItems)
-    // 同网格版：头内保留"整行 + 行内"的偏移，夹在头高内。
-    return geometry.foldedSeekTarget(
-        unit = geometry.unitAt(fraction),
-        offsetPxInUnit = seek.second,
-        headerUnits = headerUnits,
-        headerItemCount = headerItemCount,
-        itemsPerRow = 1,
-        headerHeightPx = headerPx
+    val visible = li.visibleItemsInfo
+    if (visible.isEmpty()) return null
+    val headerCount = headerItemCount.coerceAtLeast(0)
+    var headerVisible = false
+    var headerTop = Int.MAX_VALUE
+    var headerItemHeight = 0
+    var firstContentIndex = Int.MAX_VALUE
+    var firstContentTop = 0
+    var lastContentIndex = -1
+    var lastContentTop = 0
+    var heightSum = 0L
+    var heightCount = 0
+    for (v in visible) {
+        if (v.index < headerCount) {
+            headerVisible = true
+            if (v.offset < headerTop) headerTop = v.offset
+            headerItemHeight += v.size
+        } else {
+            if (v.index < firstContentIndex) {
+                firstContentIndex = v.index
+                firstContentTop = v.offset
+            }
+            if (v.index > lastContentIndex) {
+                lastContentIndex = v.index
+                lastContentTop = v.offset
+            }
+            heightSum += v.size
+            heightCount++
+        }
+    }
+    if (heightCount == 0) return null
+    val measuredHeader = if (headerCount > 0) headerHeightPx() else 0
+    val headerHeight = when {
+        headerCount <= 0 -> 0
+        measuredHeader > 0 -> measuredHeader
+        else -> headerItemHeight
+    }
+    val spacing = li.mainAxisItemSpacing.coerceAtLeast(0)
+    val averageHeight = (heightSum.toFloat() / heightCount).roundToInt().coerceAtLeast(1)
+    // 可见 ≥2 条时用首尾条目的实测间距换算平均条高（等高列表精确，变高列表取可见窗口均高）。
+    val itemHeight = if (lastContentIndex > firstContentIndex) {
+        val measuredPitch = (lastContentTop - firstContentTop).toFloat() / (lastContentIndex - firstContentIndex)
+        (measuredPitch - spacing).roundToInt().coerceAtLeast(1)
+    } else {
+        averageHeight
+    }
+    return listScrollGeometry(
+        totalItems = li.totalItemsCount,
+        headerItemCount = headerCount,
+        headerHeightPx = headerHeight,
+        headerVisible = headerVisible,
+        headerTopOffsetPx = if (headerVisible) headerTop else 0,
+        firstContentIndex = firstContentIndex,
+        firstContentTopOffsetPx = firstContentTop,
+        itemHeightPx = itemHeight,
+        spacingPx = spacing,
+        beforePaddingPx = li.beforeContentPadding,
+        afterPaddingPx = li.afterContentPadding,
+        viewportPx = li.viewportSize.height
     )
 }
 
@@ -614,12 +599,9 @@ fun FastScrollbarBasic(
     val currentHeaderHeightPx by rememberUpdatedState(headerHeightPx)
     val canScroll by remember(state, headerItemCount) {
         derivedStateOf {
-            val li = state.layoutInfo
-            li.visibleItemsInfo.isNotEmpty() &&
-                li.totalItemsCount > li.visibleItemsInfo.size &&
-                // ADR 0012：几何给不出（通栏头比视口高 / 量不到内容行高）时不画也不拖滚动条，
-                //   否则拖动只会弹气泡、内容永远不动。
-                state.scrollbarGeometry(headerItemCount) { currentHeaderHeightPx() } != null
+            // 几何给不出或内容不足一屏：不画也不拖滚动条（否则拖动只会弹气泡、内容不动）。
+            val g = state.scrollbarGeometry(headerItemCount) { currentHeaderHeightPx() }
+            g != null && g.maxScrollPx > 0f
         }
     }
     val scope = rememberCoroutineScope()
@@ -649,7 +631,7 @@ fun FastScrollbarBasic(
         // 点击轨道：换算回条目下标，一次 scrollToItem 跳到位（离散操作，不逐帧堆积）。
         onScrollToFraction = { f ->
             geometry()?.let { g ->
-                val (index, offsetPx) = state.seekFor(g, f, headerItemCount) { currentHeaderHeightPx() }
+                val (index, offsetPx) = g.seekTarget(f)
                 scope.launch { state.scrollToItem(index, offsetPx) }
             }
         },
@@ -658,7 +640,7 @@ fun FastScrollbarBasic(
         //   输入回调里反复组合整屏新卡片。
         onDragToFraction = { f ->
             geometry()?.let { g ->
-                val (index, offsetPx) = state.seekFor(g, f, headerItemCount) { currentHeaderHeightPx() }
+                val (index, offsetPx) = g.seekTarget(f)
                 state.requestScrollToItem(index, offsetPx)
             }
         },
@@ -684,11 +666,9 @@ fun FastScrollbarBasic(
     val currentHeaderHeightPx by rememberUpdatedState(headerHeightPx)
     val canScroll by remember(state, headerItemCount) {
         derivedStateOf {
-            val li = state.layoutInfo
-            li.visibleItemsInfo.isNotEmpty() &&
-                li.totalItemsCount > li.visibleItemsInfo.size &&
-                // 同网格版：几何不可用时不着色、不响应拖动（ADR 0012）。
-                state.scrollbarGeometry(headerItemCount) { currentHeaderHeightPx() } != null
+            // 几何给不出或内容不足一屏：不画也不拖滚动条（否则拖动只会弹气泡、内容不动）。
+            val g = state.scrollbarGeometry(headerItemCount) { currentHeaderHeightPx() }
+            g != null && g.maxScrollPx > 0f
         }
     }
     val scope = rememberCoroutineScope()
@@ -713,14 +693,14 @@ fun FastScrollbarBasic(
         canScroll = canScroll,
         onScrollToFraction = { f ->
             geometry()?.let { g ->
-                val (index, offsetPx) = state.seekFor(g, f, headerItemCount) { currentHeaderHeightPx() }
+                val (index, offsetPx) = g.seekTarget(f)
                 scope.launch { state.scrollToItem(index, offsetPx) }
             }
         },
         // 拖动：同 LazyGrid 版 —— 手指比例换算成目标条目，交给下一次测量落位。
         onDragToFraction = { f ->
             geometry()?.let { g ->
-                val (index, offsetPx) = state.seekFor(g, f, headerItemCount) { currentHeaderHeightPx() }
+                val (index, offsetPx) = g.seekTarget(f)
                 state.requestScrollToItem(index, offsetPx)
             }
         },
@@ -824,7 +804,7 @@ private fun sectionLabelFor(
 ): String? {
     if (markers.isEmpty()) return null
     val geometry = state.scrollbarGeometry(headerItemCount, headerHeightPx) ?: return null
-    val itemIndex = state.seekFor(geometry, fraction, headerItemCount, headerHeightPx).first
+    val itemIndex = geometry.seekTarget(fraction).first
     return markers.lastOrNull { it.firstIndex <= itemIndex }?.label
 }
 
@@ -837,6 +817,6 @@ private fun sectionLabelFor(
 ): String? {
     if (markers.isEmpty()) return null
     val geometry = state.scrollbarGeometry(headerItemCount, headerHeightPx) ?: return null
-    val itemIndex = state.seekFor(geometry, fraction, headerItemCount, headerHeightPx).first
+    val itemIndex = geometry.seekTarget(fraction).first
     return markers.lastOrNull { it.firstIndex <= itemIndex }?.label
 }

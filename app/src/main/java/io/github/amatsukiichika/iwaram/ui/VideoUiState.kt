@@ -28,43 +28,55 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 /* ---------- 本地库 UI 模型（原 VideoViewModel.kt 模型区块） ---------- */
-enum class LibraryMode { ALL, FOLDER, AUTHOR, TIME, TAG }
+/** 本地页的三个平级视图（原「文件夹」「时间」两个视图已移除）。 */
+enum class LibraryMode { VIDEO, AUTHOR, TAG }
 
-enum class SortMode(
-    private val labelZh: String,
-    private val labelEn: String
+/** 排序字段（菜单四项，按菜单顺序）：发布时间、下载时间、播放量（视频页）/ 视频数（作者 / 标签页）、点赞。 */
+enum class SortField { PUBLISH_TIME, DOWNLOAD_TIME, COUNT, LIKES }
+
+enum class SortDirection { ASC, DESC }
+
+fun SortDirection.opposite(): SortDirection = if (this == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC
+
+/**
+ * 本地库排序状态：当前字段 + **每个字段各自记住的方向**。
+ *
+ * - 未记录方向的字段第一次选中为「最新 / 最多」（降序，[direction] 的兜底）；
+ * - 默认「发布时间 新→旧（降序）」，与旧版默认「最新」一致；
+ * - 同一项再次点选在升 / 降序之间切换（[choose]）。
+ */
+@Immutable
+data class SortState(
+    val field: SortField = SortField.PUBLISH_TIME,
+    /** 只记录被选过的字段；缺省 = 还没选过（第一次选中为最新 / 最多 → 降序）。 */
+    val directions: Map<SortField, SortDirection> = mapOf(SortField.PUBLISH_TIME to SortDirection.DESC)
 ) {
-    NEWEST("最新", "Newest"),
-    OLDEST("最早", "Oldest"),
-    NAME_ASC("名称 A→Z", "Name A→Z"),
-    NAME_DESC("名称 Z→A", "Name Z→A"),
-    COUNT_DESC("数量 多→少", "Count high→low"),
-    COUNT_ASC("数量 少→多", "Count low→high"),
-    ADDED_NEW("下载时间 新→旧", "Downloaded newest→oldest"),
-    ADDED_OLD("下载时间 旧→新", "Downloaded oldest→newest");
+    /** 某字段生效的方向；没选过的字段恒为降序（「第一次选是最新 / 最多」）。 */
+    fun direction(field: SortField = this.field): SortDirection =
+        directions[field] ?: SortDirection.DESC
 
-    /** 当前界面语言下的排序名（组合期求值，切语言立即生效）。 */
-    val label: String get() = tr(labelZh, labelEn)
+    /** 菜单里点一项：同一项再点切换方向；换到别的项则切过去并沿用 / 记录它自己的方向。 */
+    fun choose(target: SortField): SortState = when (target) {
+        field -> copy(directions = directions + (target to direction(target).opposite()))
+        else -> copy(
+            field = target,
+            directions = directions + (target to direction(target))
+        )
+    }
+
+    companion object {
+        /** 初始状态：发布时间，新→旧（降序）。 */
+        val DEFAULT = SortState()
+    }
 }
 
-data class AuthorBucket(val id: String, val name: String, val count: Int)
+/** 作者分组桶：视频数 + 该作者全部本地视频的点赞总数（点赞排序用）。 */
+data class AuthorBucket(val id: String, val name: String, val count: Int, val likes: Long = 0L)
 
-data class TagBucket(val id: String, val name: String, val count: Int)
+/** 标签分组桶：视频数 + 带该标签的全部本地视频的点赞总数（点赞排序用）。 */
+data class TagBucket(val id: String, val name: String, val count: Int, val likes: Long = 0L)
 
-data class FolderBucket(val key: String, val name: String, val count: Int)
-
-data class TimeBucket(
-    val key: String,
-    val label: String,
-    val startEpochMs: Long,
-    val endEpochMs: Long,
-    val count: Int
-)
-
-data class ActiveFilter(
-    val label: String,
-    val type: LibraryMode
-)
+data class ActiveFilter(val label: String)
 
 /**
  * 标 `@Immutable`：编译器对 5 个 `List` 字段只能判 unstable，而这份状态被本地库 / 设置页 /
@@ -74,13 +86,11 @@ data class ActiveFilter(
 @Immutable
 data class UiState(
     val videos: List<VideoEntity> = emptyList(),
-    val folders: List<FolderBucket> = emptyList(),
     val authors: List<AuthorBucket> = emptyList(),
-    val timeBuckets: List<TimeBucket> = emptyList(),
     val tags: List<TagBucket> = emptyList(),
-    val mode: LibraryMode = LibraryMode.ALL,
+    val mode: LibraryMode = LibraryMode.VIDEO,
     val activeFilter: ActiveFilter? = null,
-    val sortMode: SortMode = SortMode.NEWEST,
+    val sort: SortState = SortState.DEFAULT,
     val showTags: Boolean = true,
     val query: String = "",
     /** 本地库分级筛选（all / general / ecchi）；「默认 R18」开启时它被强制为 ecchi 且 UI 隐藏。 */
@@ -97,14 +107,11 @@ data class UiState(
     /** 本地库当前选中的 tag（多选；标签分类列表用它显示"已选中"状态）。 */
     val selectedTags: List<String> = emptyList(),
     /**
-     * 四种分类模式的分段索引标记，随 [UiState] 在**后台线程**算好。
-     * 若在 LibraryScreen 组合期对全库逐项做日期格式化（monthLabel/dayLabel），扫描期间
-     * 每条 DB 写都要在主线程重跑一趟全库；下沉后主线程零计算，读现成字段即可。
+     * 分段索引标记，随 [UiState] 在**后台线程**算好（视频页：数量档位 / 月份 / 按天；
+     * 作者页：首字母 / 数量档位 / 点赞档位）。读现成字段即可，主线程零计算。
      */
     val videoMarkers: List<SectionMarker> = emptyList(),
-    val folderMarkers: List<SectionMarker> = emptyList(),
-    val authorMarkers: List<SectionMarker> = emptyList(),
-    val timeMarkers: List<SectionMarker> = emptyList()
+    val authorMarkers: List<SectionMarker> = emptyList()
 )
 
 /**

@@ -46,6 +46,7 @@ links down.
   emphasis for the clause that changes behavior.
 - **No reasoning leaks.** A reader at HEAD, with no access to a session transcript or an unmerged
   draft, must be able to resolve every reference and verify every claim.
+- **English stays English.** English documents and release notes use the English UI labels (Videos, Authors, Tags) and no Chinese unless the exact string is the subject.
 
 ## Budgets and the ratchet
 

@@ -1,6 +1,7 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
 import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.google.gson.reflect.TypeToken
 import io.github.amatsukiichika.iwaram.data.IwaraFileRef
 import io.github.amatsukiichika.iwaram.data.IwaraFollowEdge
@@ -123,6 +124,84 @@ class IwaraClientResponseTest {
         assertEquals(3, page.results?.size)
         assertEquals(listOf("u-1", "u-2", "u-3"), page.results?.mapNotNull { it.asAccount()?.id })
         assertEquals(3, page.count)
+    }
+
+    /**
+     * 好友页解析（原始 JSON）：带 pending 状态 / 额外待处理数组的边是「待办」，不算好友；
+     * 没有状态字段的旧响应按已通过处理（不能因为字段缺失把好友全变成待办）；
+     * `user` 与 `friend` 两侧都有对象时取不等于自己的那一侧。
+     */
+    @Test
+    fun `friend page parser classifies pending edges and extra request arrays`() {
+        val json = """
+            {
+              "results": [
+                {"user": {"id": "u-1"}, "status": "pending"},
+                {"user": {"id": "u-2"}, "pending": true},
+                {"user": {"id": "u-3"}, "accepted": false},
+                {"user": {"id": "u-4"}, "status": "accepted"},
+                {"user": {"id": "u-5"}},
+                {"user": {"id": "me"}, "friend": {"id": "u-6"}, "status": "pending"},
+                {"user": {"id": "u-7"}, "friend": {"id": "me"}},
+                {"friend": {"id": "u-8"}, "relationshipState": "friend_request_sent"},
+                {"user": {"id": "u-10"}, "acceptedAt": null},
+                {"user": {"id": "u-11"}, "acceptedAt": "2026-01-01T00:00:00Z"}
+              ],
+              "pendingRequests": [
+                {"user": {"id": "u-9"}}
+              ],
+              "count": 11,
+              "page": 0,
+              "limit": 32
+            }
+        """.trimIndent()
+        val parsed = parseFriendPage(Gson().fromJson(json, JsonObject::class.java), myId = "me")
+        requireNotNull(parsed)
+        assertEquals(listOf("u-4", "u-5", "u-7", "u-11"), parsed.acceptedIds)
+        assertEquals(listOf("u-1", "u-2", "u-3", "u-6", "u-8", "u-10", "u-9"), parsed.pendingIds)
+        assertEquals(10, parsed.edgeCount)
+        assertEquals(11, parsed.totalCount)
+    }
+
+    @Test
+    fun `friend page without results is rejected instead of treated as empty`() {
+        val json = Gson().fromJson("""{"count": 0}""", JsonObject::class.java)
+        assertNull(parseFriendPage(json, myId = "me"))
+    }
+
+    @Test
+    fun `diagnostics describe structure without leaking account ids or names`() {
+        val json = Gson().fromJson(
+            """{"results":[{"user":{"id":"secret-id","username":"secret-name"},"status":"pending"},{"user":{"id":"secret-3"},"relation":"secret-relation"}],"pending":[{"user":{"id":"secret-2"}}],"count":2}""",
+            com.google.gson.JsonElement::class.java
+        )
+        val lines = diagnoseJsonStructure("friends", json).joinToString("\n")
+        assertFalse(lines.contains("secret-id"))
+        assertFalse(lines.contains("secret-name"))
+        assertFalse(lines.contains("secret-2"))
+        assertFalse(lines.contains("secret-relation"))
+        assertTrue(lines.contains("status=pending"))
+    }
+
+    @Test
+    fun `pending endpoint parser accepts page objects, bare arrays and plain user objects`() {
+        val page = Gson().fromJson(
+            """{"results":[{"user":{"id":"u-1"}},{"friend":{"id":"u-2"}}],"count":2}""",
+            com.google.gson.JsonElement::class.java
+        )
+        assertEquals(listOf("u-1", "u-2"), parsePendingFriendIds(page, myId = "me"))
+
+        val bare = Gson().fromJson(
+            """[{"id":"u-3","username":"carol"},{"friendId":"u-4"},{"id":"me"}]""",
+            com.google.gson.JsonElement::class.java
+        )
+        assertEquals(listOf("u-3", "u-4"), parsePendingFriendIds(bare, myId = "me"))
+
+        val empty = Gson().fromJson("""{"results":[]}""", com.google.gson.JsonElement::class.java)
+        assertEquals(emptyList<String>(), parsePendingFriendIds(empty, myId = "me"))
+
+        val invalid = Gson().fromJson("""{"message":"Not Found"}""", com.google.gson.JsonElement::class.java)
+        assertNull(parsePendingFriendIds(invalid, myId = "me"))
     }
 
     /**

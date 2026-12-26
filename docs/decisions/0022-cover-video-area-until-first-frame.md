@@ -1,6 +1,7 @@
 # 0022 — Cover the video area until the player's first frame arrives
 
-Status: accepted
+Status: superseded
+Superseded by: 0055
 
 ## Problem
 

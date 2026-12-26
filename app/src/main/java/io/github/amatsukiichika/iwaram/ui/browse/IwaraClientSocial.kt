@@ -86,3 +86,36 @@ fun IwaraClientViewModel.toggleFollow(userId: String, currentlyFollowing: Boolea
             }
         }
     }
+
+/**
+ * 添加好友（只能加、不能删）：已通过的好友在 [IwaraClientViewModel.friendStates]，
+ * 待对方通过的请求在 [IwaraClientViewModel.pendingFriendStates]。
+ * iwara 原生好友是请求制：POST 成功只代表请求已发出（作者页按钮变为「待办」），
+ * 对方通过后才会出现在好友表里；待办不授予私密视频访问权。
+ * 写回前校验账号代际，避免网络期间换号 / 登出把上一个账号的状态写进新会话。
+ */
+fun IwaraClientViewModel.addFriend(userId: String, scope: CoroutineScope? = null, onDone: (String?) -> Unit) {
+    if (!_session.value.loggedIn) {
+        onDone(tr("请先登录后再添加好友", "Sign in to add friends"))
+        return
+    }
+    if (friendStates[userId] == true || pendingFriendStates[userId] == true) {
+        onDone(null)
+        return
+    }
+    val epoch = sessionEpoch.get()
+    (scope ?: viewModelScope).launch {
+        try {
+            IwaraClient.callPrimary { it.addFriend(userId) }.ensureIwaraSuccess()
+            writeIfCurrentAccount(epoch) {
+                // 请求已发出，等对方通过：只记待办，不当作已是好友。
+                pendingFriendStates[userId] = true
+                persistPendingFriendStates()
+            }
+            onDone(null)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            onDone(describeIwaraError(t))
+        }
+    }
+}

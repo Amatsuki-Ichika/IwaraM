@@ -1,6 +1,5 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,15 +26,17 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import io.github.amatsukiichika.iwaram.ui.components.PressButton as Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.FastScrollbarBasic
+import io.github.amatsukiichika.iwaram.ui.components.AppDialog
 import io.github.amatsukiichika.iwaram.ui.components.AppEntryCard
 import io.github.amatsukiichika.iwaram.ui.components.AvatarImage
 import io.github.amatsukiichika.iwaram.ui.components.ReportMainContentScrollActivity
@@ -155,22 +157,6 @@ private fun LoginForm(cvm: IwaraClientViewModel, actions: IwaraNavActions) {
 }
 
 /**
- * 账号卡片内的分隔线：**左右对称**内缩的细线。
- *
- * 只给 `padding(start = 16.dp)` 会让左边缩进、右边顶到卡片边缘，观感左右不对称；
- * 且 `outlineVariant` 是 `lerp(onSurface, accent, 0.12)` 的偏深色，再乘高透明度叠在白卡上会是一条明显的灰线。
- * 这里左右各内缩 16dp、0.5dp 细、透明度 0.22 —— 作为"分组提示"存在感刚好，不抢视线。
- */
-@Composable
-private fun MeCardDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 16.dp),
-        thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
-    )
-}
-
-/**
  * 「设置」入口行：与收藏/播放列表入口同款卡片样式。
  * 卡片本体为公共组件 [AppEntryCard]（设置页一、三级同款）。
  */
@@ -179,6 +165,12 @@ private fun SettingsEntryRow(actions: IwaraNavActions) {
     AppEntryCard(title = tr("设置", "Settings"), icon = Icons.Filled.Settings, onClick = { actions.openSettings() })
 }
 
+/**
+ * 「我的」页已登录面板：个人资料卡 + 各入口。
+ *
+ * 退出登录收在头像那一行的最右边，只显示一个退出图标（破坏性操作不再占一整行）；
+ * 点击先弹二次确认，确认后才真正退出。
+ */
 @Composable
 private fun LoggedInPanel(
     cvm: IwaraClientViewModel,
@@ -194,6 +186,8 @@ private fun LoggedInPanel(
 
     Box(Modifier.fillMaxSize()) {
     val meListState = rememberLazyListState()
+    // 退出登录二次确认弹窗：只在点确认后才真正退出。
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     // 拖动滚动条不置 isScrollInProgress：单独记一份并进上报判据（与本地库页同一范式）。
     var scrollbarDragging by remember { mutableStateOf(false) }
     // 滚动期间停录宿主的整屏背景（我的页在主内容录制子树里）。
@@ -206,51 +200,34 @@ private fun LoggedInPanel(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 个人信息卡片：只剩身份信息与「退出登录」（破坏性操作收在账号信息卡里，避免误触）
+        // 个人信息卡片：身份信息 + 头像行最右侧的退出登录图标（点击弹二次确认）。
         item {
             Card(Modifier.fillMaxWidth()) {
-                Column {
-                    Row(
-                        Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // 头像统一走 [AvatarImage] —— 有头像显示真实头像，
-                        // 无头像/离线显示打包的 iwara 默认头像。
-                        AvatarImage(
-                            url = session.avatarUrl,
-                            size = 56.dp,
-                            contentDescription = session.username
+                Row(
+                    Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // 头像统一走 [AvatarImage] —— 有头像显示真实头像，
+                    // 无头像/离线显示打包的 iwara 默认头像。
+                    AvatarImage(
+                        url = session.avatarUrl,
+                        size = 56.dp,
+                        contentDescription = session.username
+                    )
+                    Spacer(Modifier.size(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(session.username.ifBlank { tr("已登录", "Signed in") }, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            tr("已登录 Iwara 账号", "Signed in to Iwara"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.size(14.dp))
-                        Column {
-                            Text(session.username.ifBlank { tr("已登录", "Signed in") }, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                tr("已登录 Iwara 账号", "Signed in to Iwara"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
-                    MeCardDivider()
-                    // 退出登录
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { cvm.logout() }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    IconButton(onClick = { showLogoutConfirm = true }) {
                         Icon(
                             Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.size(12.dp))
-                        Text(
-                            tr("退出登录", "Sign out"),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyLarge
+                            contentDescription = tr("退出登录", "Sign out"),
+                            tint = MaterialTheme.colorScheme.error
                         )
                     }
                 }
@@ -275,5 +252,22 @@ private fun LoggedInPanel(
         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
         onDraggingChange = { scrollbarDragging = it }
     )
+    if (showLogoutConfirm) {
+        // 统一居中弹窗：图标 + 标题同行，标题即说明，确认按钮危险色浅底胶囊。
+        AppDialog(
+            visible = true,
+            onDismiss = { showLogoutConfirm = false },
+            title = tr("退出登录？", "Sign out?"),
+            icon = Icons.AutoMirrored.Filled.Logout,
+            iconTint = MaterialTheme.colorScheme.error,
+            confirmText = tr("退出登录", "Sign out"),
+            confirmDestructive = true,
+            onConfirm = {
+                showLogoutConfirm = false
+                cvm.logout()
+            },
+            dismissText = tr("取消", "Cancel")
+        )
+    }
     }
 }

@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,10 +33,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.Button
+import io.github.amatsukiichika.iwaram.ui.components.PressButton as Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,7 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +114,7 @@ internal fun HeaderWithHint(header: @Composable () -> Unit, content: @Composable
  * 吸顶块：药丸分段栏 + 两个小按钮（来源筛选 / 排序）。
  *
  * **全页唯一的一份渲染**：覆盖在内容视口顶端，由调用方给的 [Modifier] 位移驱动下沉 / 锁定。
+ * 只有滚到最顶部才和作者信息一起完整显示；作者信息滚出后本块锁定在顶端，下方内容从它下面滑过。
  * 不透明底，内容从它下面滑过不会透视。两个小按钮那一行**钉死高度** ——
  * 「来源筛选」只在视频栏出现，不钉死的话切分段会让整块高度变化、吸顶时抖动。
  *
@@ -218,7 +221,7 @@ internal fun ExpandableBio(text: String) {
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .offset { IntOffset(anchorX.roundToInt() + gapPx, anchorY.roundToInt()) }
-                    .clickable { expanded = !expanded }
+                    .pressClickable { expanded = !expanded }
             )
         }
     }
@@ -259,22 +262,28 @@ internal fun CountItem(label: String, value: Int?, onClick: (() -> Unit)?) {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
         modifier = Modifier
-            .then(if (clickable) Modifier.clickable { onClick?.invoke() } else Modifier)
+            .then(if (clickable) Modifier.pressClickable { onClick?.invoke() } else Modifier)
             .padding(vertical = 2.dp)
     )
 }
 
-/** 头像（有则显示，无则占位），尺寸与关注列表保持一致。 */
+/** 头像（有则显示，无则占位），尺寸与关注列表保持一致；图片到达前先占同尺寸骨架圆。 */
 @Composable
 internal fun AccountAvatar(account: IwaraAccount?, size: Int) {
     val url = IwaraClient.avatarUrl(account?.avatar)
     if (url != null) {
-        AsyncImage(
-            model = url,
-            contentDescription = null,
-            modifier = Modifier.size(size.dp).clip(CircleShape),
-            contentScale = ContentScale.Crop
-        )
+        var loaded by remember(url) { mutableStateOf(false) }
+        Box(Modifier.size(size.dp).clip(CircleShape)) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                onSuccess = { loaded = true },
+                onError = { loaded = true }
+            )
+            if (!loaded) SkeletonBox(Modifier.matchParentSize(), CircleShape)
+        }
     } else {
         Box(Modifier.size(size.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
             Icon(
@@ -283,6 +292,64 @@ internal fun AccountAvatar(account: IwaraAccount?, size: Int) {
                 modifier = Modifier.size((size * 0.6f).dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+/**
+ * 关注 / 粉丝 / 我的关注共用的账号行：尺寸与 [SkeletonAccountRow] 对齐
+ * （40dp 头像 · 两行文字 · 右侧 48×26dp 主页药丸，整行 60dp 高）。
+ *
+ * 右侧不用 M3 TextButton：它自带 48dp 最小触摸高度，会把整行撑到 68dp，
+ * 骨架揭示时行高会跳一下；这里用与骨架占位同尺寸的 48×26dp 药丸按钮。
+ */
+@Composable
+internal fun AccountListRow(
+    account: IwaraAccount,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(modifier = modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AccountAvatar(account, 40)
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    account.name ?: account.username ?: tr("未知用户", "Unknown user"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                account.username?.let { handle ->
+                    Text(
+                        "@$handle",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            account.username?.let {
+                Box(
+                    Modifier
+                        .size(width = 48.dp, height = 26.dp)
+                        .pressClickable(onClick = onOpen)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        tr("主页", "Profile"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

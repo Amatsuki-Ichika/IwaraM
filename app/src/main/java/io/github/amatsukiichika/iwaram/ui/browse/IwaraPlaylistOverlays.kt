@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui.browse
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -21,11 +23,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import io.github.amatsukiichika.iwaram.ui.components.PressIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +47,7 @@ import io.github.amatsukiichika.iwaram.data.videoKeys
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.i18n.trCount
 import io.github.amatsukiichika.iwaram.ui.FastScrollbarBasic
+import io.github.amatsukiichika.iwaram.ui.components.AppDialog
 import io.github.amatsukiichika.iwaram.ui.components.ScrollToTopButton
 import io.github.amatsukiichika.iwaram.ui.components.animateScrollToTop
 import io.github.amatsukiichika.iwaram.ui.components.scrollToTopBottomPadding
@@ -80,9 +83,11 @@ fun PlaylistsOverlay(cvm: IwaraClientViewModel, actions: IwaraNavActions, onClos
             }
         )
         if (playlists.loading && playlists.items.isEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
+            // 首屏骨架：12 行同构播放列表占位（铺满整屏并多出一截，不再显示居中转圈）。
+            SkeletonColumn(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                spacing = 10.dp
+            ) { repeat(12) { SkeletonPlaylistRow() } }
         }
         playlists.error?.let {
             Text(
@@ -103,15 +108,17 @@ fun PlaylistsOverlay(cvm: IwaraClientViewModel, actions: IwaraNavActions, onClos
                 modifier = Modifier.padding(16.dp)
             )
         }
+        if (!(playlists.loading && playlists.items.isEmpty())) {
         LazyColumn(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(playlists.items, key = { it.id ?: it.title ?: "" }) { pl ->
+            itemsIndexed(playlists.items, key = { _, pl -> pl.id ?: pl.title ?: "" }) { index, pl ->
+                SkeletonRevealItem(key = "playlist:${pl.id ?: pl.title}", row = index) {
                 Card(
                     Modifier
                         .fillMaxWidth()
-                        .clickable {
+                        .pressClickable {
                             pl.id?.let { id -> actions.openPlaylist(id, pl.title ?: tr("播放列表", "Playlist")) }
                         }
                 ) {
@@ -134,7 +141,9 @@ fun PlaylistsOverlay(cvm: IwaraClientViewModel, actions: IwaraNavActions, onClos
                         )
                     }
                 }
+                }
             }
+        }
         }
     }
 
@@ -157,10 +166,15 @@ fun PlaylistsOverlay(cvm: IwaraClientViewModel, actions: IwaraNavActions, onClos
 @Composable
 private fun CreatePlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit, error: String? = null) {
     var title by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(tr("新建播放列表", "New playlist")) },
-        text = {
+    AppDialog(
+        visible = true,
+        onDismiss = onDismiss,
+        title = tr("新建播放列表", "New playlist"),
+        icon = Icons.Filled.Add,
+        confirmText = tr("创建", "Create"),
+        onConfirm = { if (title.isNotBlank()) onCreate(title) },
+        dismissText = tr("取消", "Cancel"),
+        content = {
             Column {
                 OutlinedTextField(
                     value = title,
@@ -170,12 +184,6 @@ private fun CreatePlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Un
                 )
                 FeedbackText(error)
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { if (title.isNotBlank()) onCreate(title) }) { Text(tr("创建", "Create")) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
         }
     )
 }
@@ -241,13 +249,21 @@ fun PlaylistDetailOverlay(
         val scrollBackdrop = rememberGlassScrollBackdrop()
         // 拖滚动条不走手势滚动（走 requestScrollToItem），**不会**置 isScrollInProgress ⇒ 单独记「scrub 中」并入冻结判据。
         var scrollbarDragging by remember { mutableStateOf(false) }
+        if (playlist == null && error == null) {
+            // 首屏骨架：播放列表详情加载中铺 4 张同构视频卡占位。
+            SkeletonColumn(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                spacing = 10.dp
+            ) { repeat(4) { SkeletonVideoCard() } }
+        } else {
         LazyColumn(
             state = detailListState,
             modifier = Modifier.fillMaxSize().glassScrollBackdropSource(scrollBackdrop) { detailListState.isScrollInProgress || scrollbarDragging },
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(shown, key = { it.id ?: it.hashCode().toString() }) { video ->
+            itemsIndexed(shown, key = { _, video -> video.id ?: video.hashCode().toString() }) { index, video ->
+                SkeletonRevealItem(key = "playlistDetail:${video.id ?: video.hashCode()}", row = index) {
                 VideoCardOnline(
                     video = video,
                     onClick = { actions.playVideo(video) },
@@ -266,7 +282,9 @@ fun PlaylistDetailOverlay(
                     },
                     onTagClick = { actions.openTagVideos(it, true) }
                 )
+                }
             }
+        }
         }
         FastScrollbarBasic(
             state = detailListState,
@@ -285,22 +303,25 @@ fun PlaylistDetailOverlay(
     }
 
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(tr("删除播放列表", "Delete playlist")) },
-            text = { Text(tr("确定删除「$title」吗？", "Delete “$title”?")) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    // 只有删除成功才返回：失败留在详情页显示原因。
-                    // 旧实现无论成败都返回，列表里播放列表还在，看起来像 UI 没刷新。
-                    cvm.deletePlaylist(playlistId, scope = pageScope) { err ->
-                        error = err
-                        if (err == null) onClose()
-                    }
-                }) { Text(tr("删除", "Delete")) }
+        // 统一居中弹窗：标题写出被删除的对象，不再另起正文行。
+        AppDialog(
+            visible = true,
+            onDismiss = { confirmDelete = false },
+            title = tr("删除播放列表「$title」？", "Delete playlist “$title”?"),
+            icon = Icons.Filled.Delete,
+            iconTint = MaterialTheme.colorScheme.error,
+            confirmText = tr("删除", "Delete"),
+            confirmDestructive = true,
+            onConfirm = {
+                confirmDelete = false
+                // 只有删除成功才返回：失败留在详情页显示原因。
+                // 旧实现无论成败都返回，列表里播放列表还在，看起来像 UI 没刷新。
+                cvm.deletePlaylist(playlistId, scope = pageScope) { err ->
+                    error = err
+                    if (err == null) onClose()
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("取消", "Cancel")) } }
+            dismissText = tr("取消", "Cancel")
         )
     }
 }

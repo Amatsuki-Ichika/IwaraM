@@ -4,7 +4,14 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.amatsukiichika.iwaram.IwaraApp
 import io.github.amatsukiichika.iwaram.data.APP_PREFS_NAME
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,26 +42,88 @@ class VideoViewModelSelectionEchoTest {
     @Test
     fun `sort chip label echoes before the background recompute settles`() {
         val vm = VideoViewModel(app)
-        assertEquals(SortMode.NEWEST, vm.uiState.value.sortMode)
+        assertEquals(SortState.DEFAULT, vm.uiState.value.sort)
 
-        vm.setSortMode(SortMode.NAME_ASC)
+        vm.previewSort(SortState.DEFAULT.choose(SortField.LIKES))
 
-        assertEquals(SortMode.NAME_ASC, vm.uiState.value.sortMode)
+        assertEquals(SortField.LIKES, vm.uiState.value.sort.field)
+        assertEquals(SortDirection.DESC, vm.uiState.value.sort.direction())
+    }
+
+    @Test
+    fun `choosing a field echoes immediately and toggles on the same field`() {
+        val vm = VideoViewModel(app)
+
+        vm.chooseSort(SortField.DOWNLOAD_TIME)
+        assertEquals(SortField.DOWNLOAD_TIME, vm.uiState.value.sort.field)
+        assertEquals(SortDirection.DESC, vm.uiState.value.sort.direction())
+
+        vm.chooseSort(SortField.DOWNLOAD_TIME)
+        assertEquals(SortDirection.ASC, vm.uiState.value.sort.direction())
+
+        vm.commitSort()
+        assertEquals(SortField.DOWNLOAD_TIME, vm.uiState.value.sort.field)
+        assertEquals(SortDirection.ASC, vm.uiState.value.sort.direction())
     }
 
     @Test
     fun `preview echoes the caption and commit keeps it`() {
         val vm = VideoViewModel(app)
 
-        vm.previewSortMode(SortMode.NAME_ASC)
-        assertEquals(SortMode.NAME_ASC, vm.uiState.value.sortMode)
-        vm.commitSortMode()
-        assertEquals(SortMode.NAME_ASC, vm.uiState.value.sortMode)
+        val next = SortState.DEFAULT.choose(SortField.LIKES)
+        vm.previewSort(next)
+        assertEquals(next, vm.uiState.value.sort)
+        vm.commitSort()
+        assertEquals(next, vm.uiState.value.sort)
 
         vm.previewRatingFilter("ecchi")
         assertEquals("ecchi", vm.uiState.value.ratingFilter)
         vm.commitRatingFilter()
         assertEquals("ecchi", vm.uiState.value.ratingFilter)
+    }
+
+    @Test
+    fun `committing a sort signals the list to scroll back to top`() = runBlocking {
+        val vm = VideoViewModel(app)
+        var signals = 0
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            vm.sortCommitted.collect { signals += 1 }
+        }
+        vm.chooseSort(SortField.LIKES)
+        delay(50)
+        assertEquals("previewing the sort chip must not scroll yet", 0, signals)
+        vm.commitSort()
+        withTimeout(2_000) { while (signals < 1) delay(5) }
+        assertEquals(1, signals)
+        vm.commitSort()
+        withTimeout(2_000) { while (signals < 2) delay(5) }
+        assertEquals(2, signals)
+        collector.cancel()
+    }
+
+    @Test
+    fun `choosing a sort field requests the switch on the click frame`() = runBlocking {
+        val vm = VideoViewModel(app)
+        var requests = 0
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            vm.sortRequested.collect { requests += 1 }
+        }
+        vm.chooseSort(SortField.LIKES)
+        withTimeout(2_000) { while (requests < 1) delay(5) }
+        assertEquals(1, requests)
+        // 点击同一帧已经回显新字段（菜单收起动画还没结束）。
+        assertEquals(SortField.LIKES, vm.uiState.value.sort.field)
+        collector.cancel()
+    }
+
+    @Test
+    fun `sort commit finishes even when the recomputed list equals the old one`() = runBlocking {
+        val vm = VideoViewModel(app)
+        val before = vm.recomputeTick.value
+        vm.chooseSort(SortField.LIKES)
+        vm.commitSort()
+        withTimeout(2_000) { vm.recomputeTick.first { it > before } }
+        assertTrue(vm.recomputeTick.value > before)
     }
 
     @Test

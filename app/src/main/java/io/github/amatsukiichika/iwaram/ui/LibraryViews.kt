@@ -1,5 +1,8 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import io.github.amatsukiichika.iwaram.ui.components.PressCard
+import io.github.amatsukiichika.iwaram.ui.components.PressButton
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +21,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.animation.AnimatedContent
@@ -40,16 +43,16 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import io.github.amatsukiichika.iwaram.ui.components.PressFilterChip as FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
+import io.github.amatsukiichika.iwaram.ui.components.PressInputChip as InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.browse.CompactSearchSlot
@@ -105,7 +108,9 @@ internal fun VideoGrid(
      * **必须走 contentPadding，不能给容器加 padding** —— 容器 padding 会把网格的视口整个推到条下面，
      * 卡片就不会"从顶栏底下穿过"了。
      */
-    topPadding: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f)
+    topPadding: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f),
+    /** 排序切换的逐卡上翻控制器（null = 不挂过渡，旧调用点缺省）。 */
+    sortFlip: SortFlipController? = null
 ) {
     if (videos.isEmpty()) {
         if (hiddenByFilter > 0) {
@@ -125,16 +130,23 @@ internal fun VideoGrid(
         verticalArrangement = Arrangement.spacedBy(GRID_CARD_GAP),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(videos, key = { it.localUri }) { video ->
-            VideoCard(
-                video = video,
-                onClick = { onOpenVideo(video) },
-                onTagClick = onTagClick,
-                showTags = showTags,
-                showR18Tag = showR18Tag,
-                onLongClick = { onLongClick(video) },
-                onAuthorClick = { onAuthorClick(video) }
-            )
+        itemsIndexed(videos, key = { _, it -> it.localUri }) { index, video ->
+            val card: @Composable () -> Unit = {
+                VideoCard(
+                    video = video,
+                    onClick = { onOpenVideo(video) },
+                    onTagClick = onTagClick,
+                    showTags = showTags,
+                    showR18Tag = showR18Tag,
+                    onLongClick = { onLongClick(video) },
+                    onAuthorClick = { onAuthorClick(video) }
+                )
+            }
+            if (sortFlip != null) {
+                SortFlipCard(sortFlip, video.localUri, index) { card() }
+            } else {
+                card()
+            }
         }
     }
 }
@@ -160,54 +172,6 @@ internal fun AuthorList(
     ) {
         items(authors, key = { it.id }) { a ->
             BucketRow(title = a.name, count = a.count) { onSelect(a) }
-        }
-    }
-}
-
-@Composable
-internal fun FolderList(
-    folders: List<FolderBucket>,
-    onSelect: (String) -> Unit,
-    state: LazyListState = rememberLazyListState(),
-    bottomPadding: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f),
-    /** 悬浮顶栏高度 → 顶部 contentPadding（理由见 VideoGrid）。 */
-    topPadding: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f)
-) {
-    if (folders.isEmpty()) {
-        EmptyState(onImport = null, hint = tr("暂无文件夹分类，请先导入本地文件夹", "No folder categories yet — import a local folder first"))
-        return
-    }
-    LazyColumn(
-        state = state,
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp + topPadding, bottom = 12.dp + bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(folders, key = { it.key }) { f ->
-            BucketRow(title = f.name, count = f.count) { onSelect(f.key) }
-        }
-    }
-}
-
-@Composable
-internal fun TimeList(
-    buckets: List<TimeBucket>,
-    onSelect: (TimeBucket) -> Unit,
-    state: LazyListState = rememberLazyListState(),
-    bottomPadding: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f),
-    /** 悬浮顶栏高度 → 顶部 contentPadding（理由见 VideoGrid）。 */
-    topPadding: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f)
-) {
-    if (buckets.isEmpty()) {
-        EmptyState(onImport = null, hint = tr("暂无时间信息", "No time info yet"))
-        return
-    }
-    LazyColumn(
-        state = state,
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp + topPadding, bottom = 12.dp + bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(buckets, key = { it.key }) { b ->
-            BucketRow(title = b.label, count = b.count) { onSelect(b) }
         }
     }
 }
@@ -260,7 +224,7 @@ internal fun TagCloud(
 
 @Composable
 internal fun BucketRow(title: String, count: Int, onClick: () -> Unit) {
-    Card(onClick = onClick) {
+    PressCard(onClick = onClick) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -303,7 +267,7 @@ internal fun EmptyState(
                 modifier = Modifier.padding(horizontal = 32.dp)
             )
             if (onImport != null) {
-                androidx.compose.material3.Button(
+                PressButton(
                     onClick = onImport,
                     modifier = Modifier.padding(top = 16.dp)
                 ) {

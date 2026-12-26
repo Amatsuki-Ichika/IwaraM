@@ -1,5 +1,6 @@
 package io.github.amatsukiichika.iwaram.ui
 
+import io.github.amatsukiichika.iwaram.ui.components.pressClickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
@@ -36,17 +37,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import io.github.amatsukiichika.iwaram.ui.components.PressButton as Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
+import io.github.amatsukiichika.iwaram.ui.components.PressCheckbox as Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import io.github.amatsukiichika.iwaram.ui.components.PressSwitch as Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import io.github.amatsukiichika.iwaram.R
 import io.github.amatsukiichika.iwaram.i18n.LanguageMode
 import io.github.amatsukiichika.iwaram.i18n.tr
+import io.github.amatsukiichika.iwaram.ui.components.AppDialog
 import io.github.amatsukiichika.iwaram.ui.components.AppEntryCard
 import io.github.amatsukiichika.iwaram.ui.components.PillSegment
 import io.github.amatsukiichika.iwaram.ui.components.PillSelector
@@ -180,33 +183,19 @@ fun OnboardingScreen(
     }
 
     // 跳过引导前也要过 18+ 声明：对话框确认后才真正收尾（onSkip 由调用方落盘）。
+    // 统一居中弹窗，标题即声明内容（自解释），不再放整段说明正文。
     if (showSkipConfirm) {
-        AlertDialog(
-            onDismissRequest = { showSkipConfirm = false },
-            title = { Text(tr("内容提示", "Content notice")) },
-            text = {
-                Text(
-                    tr(
-                        "IwaraM 是 iwara.tv 的非官方客户端，内容可能包含成人题材，仅限年满 18 周岁的用户使用。",
-                        "IwaraM is an unofficial client for iwara.tv. Its content may be adult material and is for users aged 18 or older.",
-                    ),
-                )
+        AppDialog(
+            visible = true,
+            onDismiss = { showSkipConfirm = false },
+            title = tr("内容仅限 18 岁以上", "Content is for ages 18+"),
+            icon = Icons.Filled.Warning,
+            confirmText = tr("我已满 18 岁", "I am 18 or older"),
+            onConfirm = {
+                showSkipConfirm = false
+                onSkip()
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showSkipConfirm = false
-                        onSkip()
-                    },
-                ) {
-                    Text(tr("我已满 18 岁", "I am 18 or older"))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSkipConfirm = false }) {
-                    Text(tr("返回", "Back"))
-                }
-            },
+            dismissText = tr("返回", "Back"),
         )
     }
 }
@@ -424,7 +413,7 @@ private fun DonePage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .clickable { onAdultConfirmedChange(!adultConfirmed) }
+                .pressClickable { onAdultConfirmedChange(!adultConfirmed) }
                 .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

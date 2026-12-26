@@ -1,21 +1,24 @@
 package io.github.amatsukiichika.iwaram.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.amatsukiichika.iwaram.i18n.tr
@@ -25,8 +28,19 @@ import kotlin.math.roundToInt
 /** 发布说明在弹窗里最多展示的字符数（GitHub Release 正文可能很长）。 */
 private const val RELEASE_NOTES_LIMIT = 400
 
+/** 截断后的发布说明；空正文返回 null（不显示说明区）。 */
+private fun releaseNotes(body: String): String? {
+    val notes = body.trim()
+    if (notes.isEmpty()) return null
+    return if (notes.length > RELEASE_NOTES_LIMIT) notes.take(RELEASE_NOTES_LIMIT) + "…" else notes
+}
+
 /**
  * 应用内更新的全部弹窗（同一时刻至多一个）。
+ *
+ * 全部走统一居中弹窗 [AppDialog]：图标与标题同行、按钮统一胶囊（主色实心确认 / 幽灵取消 /
+ * 中性动作），进度与状态写进标题（如「正在下载更新 62%」），不再另起长段说明。
+ * 发布说明属于正文内容，仍保留在可滚动区域里。
  *
  * 由 [UpdateViewModel.state] 驱动：宿主只需把它挂在界面根部，不需要传 visible。
  * 弹窗的隐藏由 [UpdateViewModel.dismiss] 完成；[onDismiss] 只是额外通知宿主
@@ -46,11 +60,13 @@ fun UpdateDialogs(updateVm: UpdateViewModel, onDismiss: () -> Unit) {
             onDismiss = close,
             title = tr("已是最新版本", "You are up to date"),
             text = tr("当前版本 " + current.currentVersion, "Current version " + current.currentVersion),
+            icon = Icons.Filled.CheckCircle,
             confirmText = tr("好", "OK"),
             onConfirm = close
         )
         is UpdateUiState.Available -> {
             val release = current.release
+            val notes = releaseNotes(release.body)
             AppDialog(
                 visible = true,
                 onDismiss = close,
@@ -59,112 +75,80 @@ fun UpdateDialogs(updateVm: UpdateViewModel, onDismiss: () -> Unit) {
                 } else {
                     tr("发现新版本 " + release.versionName, "Version " + release.versionName + " available")
                 },
-                confirmText = null,
-                content = {
-                    val notes = release.body.trim()
-                    if (notes.isEmpty()) {
-                        Text(
-                            tr("本次发布未填写更新说明。", "This release has no notes."),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        val summary = if (notes.length > RELEASE_NOTES_LIMIT) {
-                            notes.take(RELEASE_NOTES_LIMIT) + "…"
-                        } else {
-                            notes
-                        }
+                icon = Icons.Filled.SystemUpdate,
+                content = if (notes != null) {
+                    {
                         Column(
                             Modifier
                                 .heightIn(max = 220.dp)
                                 .verticalScroll(rememberScrollState())
                         ) {
                             Text(
-                                summary,
+                                notes,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = {
-                            updateVm.ignoreCurrentVersion()
-                            onDismiss()
-                        }) {
-                            Text(tr("忽略此版本", "Ignore"))
-                        }
-                        TextButton(onClick = close) {
-                            Text(tr("稍后", "Later"))
-                        }
+                } else {
+                    null
+                },
+                neutralText = tr("忽略此版本", "Ignore"),
+                onNeutral = {
+                    updateVm.ignoreCurrentVersion()
+                    onDismiss()
+                },
+                dismissText = tr("稍后", "Later"),
+                confirmText = tr("下载并安装", "Download and install"),
+                onConfirm = { updateVm.downloadAndInstall() }
+            )
+        }
+        is UpdateUiState.Downloading -> {
+            val fraction = current.progress?.coerceIn(0f, 1f)
+            val percent = fraction?.let { (it * 100).roundToInt() }
+            AppDialog(
+                visible = true,
+                onDismiss = { },
+                title = if (percent != null) {
+                    tr("正在下载更新 $percent%", "Downloading update $percent%")
+                } else {
+                    tr("正在下载更新…", "Downloading update…")
+                },
+                icon = Icons.Filled.Download,
+                content = {
+                    if (fraction != null) {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                        )
                     }
-                    TextButton(
-                        onClick = { updateVm.downloadAndInstall() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(tr("下载并安装", "Download and install"))
-                    }
+                },
+                confirmText = tr("取消下载", "Cancel download"),
+                confirmTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                onConfirm = {
+                    updateVm.cancelDownload()
+                    onDismiss()
                 }
             )
         }
-        is UpdateUiState.Downloading -> AppDialog(
-            visible = true,
-            onDismiss = { },
-            title = tr("正在下载更新", "Downloading update"),
-            confirmText = null,
-            content = {
-                val progress = current.progress
-                if (progress == null) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        tr("正在下载…", "Downloading…"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    val fraction = progress
-                    LinearProgressIndicator(
-                        progress = { fraction },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        (fraction * 100).roundToInt().toString() + "%",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = {
-                        updateVm.cancelDownload()
-                        onDismiss()
-                    }) {
-                        Text(tr("取消", "Cancel"))
-                    }
-                }
-            }
-        )
         is UpdateUiState.ReadyToInstall -> AppDialog(
             visible = true,
             onDismiss = close,
             title = tr("安装包已下载", "Update downloaded"),
-            text = tr(
-                "系统安装程序已打开；若未出现，可重新打开安装器。",
-                "The system installer has been opened. If it did not appear, open it again."
-            ),
-            confirmText = null,
-            content = {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = close) {
-                        Text(tr("关闭", "Close"))
-                    }
-                    TextButton(onClick = { updateVm.downloadAndInstall() }) {
-                        Text(tr("重新打开安装器", "Open installer again"))
-                    }
-                }
-            }
+            icon = Icons.Filled.CheckCircle,
+            dismissText = tr("关闭", "Close"),
+            confirmText = tr("重新打开安装器", "Open installer again"),
+            onConfirm = { updateVm.downloadAndInstall() }
         )
         is UpdateUiState.Failed -> AppDialog(
             visible = true,
@@ -177,17 +161,12 @@ fun UpdateDialogs(updateVm: UpdateViewModel, onDismiss: () -> Unit) {
                     append(code)
                 }
             },
-            confirmText = null,
-            content = {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = close) {
-                        Text(tr("关闭", "Close"))
-                    }
-                    TextButton(onClick = { updateVm.retry() }) {
-                        Text(tr("重试", "Retry"))
-                    }
-                }
-            }
+            icon = Icons.Filled.ErrorOutline,
+            iconTint = MaterialTheme.colorScheme.error,
+            titleTint = MaterialTheme.colorScheme.error,
+            dismissText = tr("关闭", "Close"),
+            confirmText = tr("重试", "Retry"),
+            onConfirm = { updateVm.retry() }
         )
     }
 }

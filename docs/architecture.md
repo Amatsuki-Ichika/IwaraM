@@ -53,8 +53,8 @@ Android APIs are unavoidable.
 
 - **Local library.** `ScanService` walks the imported directories, derives a video's iwara ID from
   its file name (`IwaraIdParser`), fetches any missing metadata, and writes Room entities in
-  batches. `VideoViewModel` derives the library's views (all / folders / authors / dates / tags),
-  search results and sort orders from the DAO streams.
+  batches. `VideoViewModel` derives the library's views (videos / authors / tags), search
+  results and sort orders from the DAO streams.
 - **Online.** `IwaraClient` performs paginated requests against the site's API. Feeds use a paging
   helper that de-duplicates entries across pages, because the API pages by offset and the lists
   shift while the user scrolls.

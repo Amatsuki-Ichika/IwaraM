@@ -140,21 +140,25 @@ class AnchorMenuMotionTest {
     }
 
     @Test
-    fun `收起中段面板作为源头被吸收逐渐模糊淡出`() {
+    fun `收起面板整面模糊由移动速度驱动并随减速清掉`() {
+        val start = AnchorMenuMotion.closeFrame(0f, AnchorMenuMotion.OPEN_SECONDS, anchor, card)
+        assertEquals("静止起手不模糊", 0f, start.surfaceBlur, unit)
+
         val early = AnchorMenuMotion.closeFrame(0.0167f, AnchorMenuMotion.OPEN_SECONDS, anchor, card)
         assertTrue("起手圆角接近卡片 16dp", early.cornerRadius < 17f)
-        assertTrue("起手整面模糊很小", early.surfaceBlur < 0.5f)
-
         val mid = AnchorMenuMotion.closeFrame(0.1f, AnchorMenuMotion.OPEN_SECONDS, anchor, card)
-        assertTrue("中段整面模糊随收缩加深", mid.surfaceBlur > 1.5f)
+        assertTrue("快速收缩中段整面明显模糊", mid.surfaceBlur > 1.5f)
+        assertTrue("起手加速阶段比峰速中段模糊轻", early.surfaceBlur < mid.surfaceBlur)
         assertTrue("中段圆角朝触发胶囊放开", mid.cornerRadius > 17.3f)
         assertEquals("内容模糊合并进整面吸收模糊", 0f, mid.contentBlur, unit)
 
         val late = AnchorMenuMotion.closeFrame(0.18f, AnchorMenuMotion.OPEN_SECONDS, anchor, card)
-        assertTrue("末段整面模糊继续加深", late.surfaceBlur > mid.surfaceBlur)
+        assertTrue("减速后整面模糊回落", late.surfaceBlur < mid.surfaceBlur)
         assertTrue("末段内容淡出", late.contentAlpha < 0.2f)
         assertTrue("末段底色淡出", late.fillProgress < 0.3f)
 
+        val slowing = AnchorMenuMotion.closeFrame(0.28f, AnchorMenuMotion.OPEN_SECONDS, anchor, card)
+        assertEquals("慢下来后动态模糊清到 0", 0f, slowing.surfaceBlur, unit)
         val end = AnchorMenuMotion.closeFrame(
             AnchorMenuMotion.OPEN_SECONDS,
             AnchorMenuMotion.OPEN_SECONDS,

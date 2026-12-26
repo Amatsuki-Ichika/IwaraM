@@ -37,24 +37,26 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import io.github.amatsukiichika.iwaram.ui.components.PressFilterChip as FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
+import io.github.amatsukiichika.iwaram.ui.components.PressInputChip as InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.browse.CompactSearchSlot
 import io.github.amatsukiichika.iwaram.ui.browse.RATING_OPTIONS
 import io.github.amatsukiichika.iwaram.ui.browse.SEARCH_ROW_HEIGHT
+import io.github.amatsukiichika.iwaram.ui.components.AppDialog
 import io.github.amatsukiichika.iwaram.ui.components.ScrollToTopButton
 import io.github.amatsukiichika.iwaram.ui.browse.SelectorChip
 import io.github.amatsukiichika.iwaram.ui.browse.TagFilterRow
@@ -94,53 +96,52 @@ internal fun ManualLinkDialog(
     onRemove: () -> Unit
 ) {
     var input by remember { mutableStateOf(video.iwaraId ?: "") }
-    // 两步式：默认显示手动关联表单；点「从库中移除」后切换为移除确认，防误触。
+    // 两步式：默认显示手动关联表单；点「从库中移除…」后切换为移除确认，防误触。
     var confirmingRemove by remember { mutableStateOf(false) }
     if (confirmingRemove) {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(tr("从库中移除？", "Remove from library?")) },
-            text = {
-                Column {
-                    Text(
-                        text = video.fileName,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = tr(
-                            "仅移除库记录，视频文件保留，可重新扫描找回。",
-                            "Removes the library record only; the video file is kept and a rescan restores it."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
+        // 统一居中弹窗：后果写进标题（保留文件），内容只放确认对象（文件名）。
+        AppDialog(
+            visible = true,
+            onDismiss = onDismiss,
+            title = tr("从库中移除（保留文件）？", "Remove from library (keep file)?"),
+            icon = Icons.Outlined.RemoveCircleOutline,
+            iconTint = MaterialTheme.colorScheme.error,
+            confirmText = tr("移除", "Remove"),
+            confirmDestructive = true,
+            onConfirm = {
+                onRemove()
+                onDismiss()
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    onRemove()
-                    onDismiss()
-                }) {
-                    Text(tr("确认移除", "Remove"), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
+            dismissText = tr("取消", "Cancel"),
+            content = {
+                Text(
+                    text = video.fileName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         )
         return
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(tr("匹配 iwara ID", "Match iwara ID")) },
-        text = {
+    AppDialog(
+        visible = true,
+        onDismiss = onDismiss,
+        title = tr("匹配 iwara ID", "Match iwara ID"),
+        icon = Icons.Outlined.Link,
+        confirmText = tr("确定", "OK"),
+        onConfirm = {
+            val id = sanitizeIwaraId(input)
+            if (id.isNotBlank()) onConfirm(id)
+        },
+        dismissText = tr("取消", "Cancel"),
+        content = {
             Column {
                 Text(
                     text = video.fileName,
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -160,15 +161,6 @@ internal fun ManualLinkDialog(
                     modifier = Modifier.padding(top = 4.dp)
                 ) { Text(tr("从库中移除…", "Remove from library…"), color = MaterialTheme.colorScheme.error) }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val id = sanitizeIwaraId(input)
-                if (id.isNotBlank()) onConfirm(id)
-            }) { Text(tr("确定", "OK")) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
         }
     )
 }

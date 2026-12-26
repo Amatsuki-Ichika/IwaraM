@@ -1,10 +1,13 @@
 package io.github.amatsukiichika.iwaram.ui.components
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -131,15 +134,16 @@ internal fun rememberPlayerLiveBackdrop(
         var bitmap: Bitmap? = null
         var image: ImageBitmap? = null
         while (isActive) {
-            val view = currentPlayerView()?.videoSurfaceView as? SurfaceView
-            if (view == null || !view.isAttachedToWindow || view.width <= 0 || view.height <= 0) {
+            // 播放器表面现在是 TextureView（见 player_view_texture.xml）；旧 SurfaceView 路径保留兼容。
+            val surface: View? = currentPlayerView()?.videoSurfaceView
+            if (surface == null || !surface.isAttachedToWindow || surface.width <= 0 || surface.height <= 0) {
                 delay(CAPTURE_RETRY_MS)
                 continue
             }
-            val longest = max(view.width, view.height)
+            val longest = max(surface.width, surface.height)
             val scale = CAPTURE_MAX_DIMENSION.toFloat() / longest
-            val frameWidth = (view.width * scale).roundToInt().coerceIn(1, CAPTURE_MAX_DIMENSION)
-            val frameHeight = (view.height * scale).roundToInt().coerceIn(1, CAPTURE_MAX_DIMENSION)
+            val frameWidth = (surface.width * scale).roundToInt().coerceIn(1, CAPTURE_MAX_DIMENSION)
+            val frameHeight = (surface.height * scale).roundToInt().coerceIn(1, CAPTURE_MAX_DIMENSION)
             val current = bitmap
             if (current == null || current.width != frameWidth || current.height != frameHeight) {
                 bitmap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
@@ -147,28 +151,47 @@ internal fun rememberPlayerLiveBackdrop(
             }
             val dest = bitmap
             val frameImage = image ?: continue
-            // SurfaceView 的 PixelCopy 会把源画面缩放到目标位图尺寸（官方文档明示），
-            // 因此降采样在拷贝阶段完成，不用再自己缩一次。
-            val captured = runCatching {
-                suspendCancellableCoroutine { continuation ->
-                    PixelCopy.request(view, dest, { result ->
-                        if (continuation.isActive) {
-                            continuation.resume(result == PixelCopy.SUCCESS)
+            val captured = when (surface) {
+                is SurfaceView -> {
+                    // SurfaceView 的 PixelCopy 会把源画面缩放到目标位图尺寸（官方文档明示），
+                    // 因此降采样在拷贝阶段完成，不用再自己缩一次。
+                    runCatching {
+                        suspendCancellableCoroutine { continuation ->
+                            PixelCopy.request(surface, dest, { result ->
+                                if (continuation.isActive) {
+                                    continuation.resume(result == PixelCopy.SUCCESS)
+                                }
+                            }, handler)
                         }
-                    }, handler)
+                    }.getOrDefault(false)
                 }
-            }.getOrDefault(false)
+                is TextureView -> {
+                    // TextureView 是普通视图：直接取一帧并按目标尺寸降采样，再画进复用的目标位图。
+                    // getBitmap 每次新建一张 Bitmap，画进复用位图后立刻回收，不能每 100ms 留一张给 GC。
+                    val shot = runCatching { surface.getBitmap(frameWidth, frameHeight) }.getOrNull()
+                    if (shot != null) {
+                        try {
+                            runCatching { Canvas(dest).drawBitmap(shot, 0f, 0f, null) }.isSuccess
+                        } finally {
+                            shot.recycle()
+                        }
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
             if (captured) {
                 val location = IntArray(2)
-                view.getLocationInWindow(location)
+                surface.getLocationInWindow(location)
                 backdrop.publishFrame(
                     LiveVideoFrame(
                         image = frameImage,
                         surfaceInWindow = IntRect(
                             location[0],
                             location[1],
-                            location[0] + view.width,
-                            location[1] + view.height
+                            location[0] + surface.width,
+                            location[1] + surface.height
                         )
                     )
                 )

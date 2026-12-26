@@ -11,6 +11,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.drawWithContent
@@ -68,8 +70,10 @@ import io.github.amatsukiichika.iwaram.i18n.tr
 import io.github.amatsukiichika.iwaram.ui.components.LocalDebugDetails
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -128,14 +132,6 @@ fun PlayerScreen(
      * 左缘就露出底页的一条缝。令牌一变即复位。
      */
     entryToken: Long = 0L,
-    /**
-     * 入场滑动是否已落位（宿主在 320ms 滑入补间结束后置 true）。
-     *
-     * false 时本页**不挂视频画面**：滑入期间只画视频封面遮罩，每帧只做位移；
-     * 落位后才建 PlayerView，视频首帧出来前遮罩继续盖着，画面就绪后淡出。
-     * 每次 [entryToken] 变化时"首帧已出"的判定随之复位（见 [entryFrameReady]）。
-     */
-    entrySettled: Boolean = true,
     onBack: () -> Unit,
     /** 预测式返回手势进度：拖动中回调 0f..1f，松手/取消回调 null（主界面据此实时让位）。 */
     onBackProgress: (Float?) -> Unit = {},
@@ -152,6 +148,11 @@ fun PlayerScreen(
     onPlaybackPosition: (Long) -> Unit = {},
     /** 进出场动画是否正在播（宿主 visibleState 下发）：动画中圆角可见，静止后收成直角。 */
     pageAnimating: Boolean = false,
+    /**
+     * 外层入场 / 退场滑出比例（0 在屏 → 1 屏外右，宿主 playerSlide 派发）。
+     * 与页内跟手进度 [backProgress] 相加成总进度，由播放页按当前预测返回设计统一换算。
+     */
+    slideFraction: () -> Float = { 0f },
     /**
      * 宿主是否仍把本页当作"正在播放"（= 播放页未关闭）。
      *
@@ -374,6 +375,11 @@ fun PlayerScreen(
     //   按 [entryToken] 重建：重新打开本页时跟手残留必须当帧归零。
     //   若改用 LaunchedEffect 复位，它要到首帧绘制之后才跑，首帧会带着上一轮的位移闪一下。
     var backProgress by remember(entryToken) { mutableFloatStateOf(0f) }
+    // 手势取消（系统中断 / 没越过阈值）时平滑退回原位，而不是瞬间跳回（跳回会和松手的连续手感完全不一样）。
+    val backSettleScope = rememberCoroutineScope()
+    var backSettleJob by remember(entryToken) { mutableStateOf<Job?>(null) }
+    val backMotionDuration = ACTIVE_BACK_MOTION_DURATION
+    val backMotionDurationNow = rememberUpdatedState(backMotionDuration.ms)
     // 被上层盖住时的让位进度。与覆盖层栈内被盖页同款 ——
     //   Animatable + snapshotFlow：拖动中直接贴手（snapTo），松手后从手指位置补间到目标；
     //   组合相位不读动画值，拖动时只有绘制相位失效，不重组整页播放页。
@@ -381,6 +387,7 @@ fun PlayerScreen(
     val coverShiftPx = with(LocalDensity.current) { COVER_SHIFT_DP.toPx() }
     // 同样按 [entryToken] 重建：新页入场时上一轮的让位量（被上层盖住时的左移）必须当帧清零。
     //   否则入场首帧 = 宿主屏外位移 - 让位位移，页面会先露出一条边再滑入（"闪入一点"）。
+    // 预测返回已固定为分移 · 标准 · 320ms（设计 / 曲线在 PlayerContent 与外层退场里换算）。
     val coverAnim = remember(entryToken) { Animatable(if (covered) 1f else 0f) }
     val coverGestureNow = rememberUpdatedState(coverGesture)
     val coveredNow = rememberUpdatedState(covered)
@@ -393,7 +400,7 @@ fun PlayerScreen(
                 } else {
                     coverAnim.animateTo(
                         targetValue = if (isCovered) 1f else 0f,
-                        animationSpec = tween(COVER_MOTION_MS, easing = FastOutSlowInEasing)
+                        animationSpec = tween(backMotionDurationNow.value, easing = FastOutSlowInEasing)
                     )
                 }
             }
@@ -403,8 +410,14 @@ fun PlayerScreen(
     //   `pageAnimating` 是普通参数，必须当 remember 的 key，否则捕获旧值。
     //   `entryToken` 也是 key：backProgress/coverAnim 按它重建，派生状态必须捕获重建后的实例，
     //   否则永远读着第一轮的那个值，重进后让位/跟手时圆角不会出现（页面按直角矩形绘制）。
+    //   `slideFraction` 也要算进 exposed：外层用 playerDrawShift / playerSlide 表示入场、退场位移
+    //   （被作者页盖住时再开新视频，首帧就是 drawShift = 1 而 pageAnimating 还没被 effect 置 true），
+    //   若只看 pageAnimating 会漏掉这一帧的位移层，新页就会以落位状态整屏闪一帧再滑入。
+    val slideFractionNow = rememberUpdatedState(slideFraction)
     val pageExposed = remember(pageAnimating, entryToken) {
-        derivedStateOf { pageAnimating || backProgress > 0f || coverAnim.value > 0f }
+        derivedStateOf {
+            pageAnimating || backProgress > 0f || coverAnim.value > 0f || slideFractionNow.value() > 0f
+        }
     }.value
     val pageShape = rememberAdaptivePageShape(exposed = pageExposed)
 
@@ -440,12 +453,12 @@ fun PlayerScreen(
     var firstFrameSeen by remember(playerEpoch) { mutableStateOf(false) }
 
     // ---- 入场遮罩：视频画面是否已画出首帧 ----
-    //   entrySettled = 宿主告诉"滑入已落位"；落位后才挂 PlayerView，首帧才可能出来。
+    //   每次打开（[entryToken] 变化）立刻挂 PlayerView 并开始装片 —— 视频首帧在滑入动画期间就能出来，
+    //   不把加载推迟到动画结束（「不砍功能」）。首帧出来前用封面遮罩盖着，出来后才淡出；
     //   按 entryToken 复位：退场被打断后重进时本页不会被销毁，上一轮的 true 会残留。
-    //   两者都满足才允许遮罩淡出（见 PlayerContent 的 PlayerEntryPoster）。
     var entryFrameReady by remember(entryToken) { mutableStateOf(false) }
-    LaunchedEffect(entryToken, entrySettled, firstFrameSeen) {
-        if (entrySettled && firstFrameSeen) entryFrameReady = true
+    LaunchedEffect(entryToken, firstFrameSeen) {
+        if (firstFrameSeen) entryFrameReady = true
     }
     // 播放源统一入口：本地取 localUri，在线取后台解析出的 mediaUrl；
     // 键变化（含重试时先清空再赋值）即重新装片，本地/在线只有这一条装片路径。
@@ -997,6 +1010,9 @@ fun PlayerScreen(
         val velocity = BackVelocityTracker()
         try {
             flow.collect { ev ->
+                // 上一次取消的回收动画若还在跑，先停掉，避免和新的跟手争同一个进度。
+                backSettleJob?.cancel()
+                backSettleJob = null
                 backProgress = ev.progress.coerceIn(0f, 1f)
                 velocity.onEvent(backProgress, System.nanoTime())
                 currentOnBackProgress(backProgress)
@@ -1005,12 +1021,25 @@ fun PlayerScreen(
             // 不在此处加 animateTo，以避免该挂起点被打断导致 onBack 不执行、状态停留在播放页；
             // 也不复位 backProgress（冻结位移留在原地，从松手位置继续滑出）。
             currentOnBackProgress(null)
-            currentOnBackReleased(backProgress, velocity.velocity())
+            currentOnBackReleased(backProgress, velocity.velocityAt(System.nanoTime()))
             currentOnBack()
         } catch (e: CancellationException) {
-            // 取消返回：同步复位（普通状态写入，无协程/锁），杜绝与下一次手势争抢造成错乱。
-            backProgress = 0f
+            // 取消返回：从当前跟手位置平滑退回 0（与主内容让位回位同一时长 / 缓动），而不是瞬移复位。
             currentOnBackProgress(null)
+            backSettleJob?.cancel()
+            val start = backProgress
+            backSettleJob = backSettleScope.launch {
+                if (start <= 0.0005f) {
+                    backProgress = 0f
+                    return@launch
+                }
+                animate(
+                    initialValue = start,
+                    targetValue = 0f,
+                    animationSpec = tween(backMotionDurationNow.value, easing = FastOutSlowInEasing)
+                ) { value, _ -> backProgress = value }
+                backProgress = 0f
+            }
         }
     }
 
@@ -1040,12 +1069,11 @@ fun PlayerScreen(
         }
     }
 
-    // 入场封面遮罩的开关：滑入未落位 / 落位后视频首帧还没出时盖住视频区；
+    // 入场封面遮罩的开关：视频首帧还没出时盖住视频区（滑入动画期间也一样，画面在遮罩底下加载）；
     //   播放或解析错误在屏时立刻撤掉，让错误面板直接可见（遮罩不挡错误）。
     //   封面图在 PlayerContent 里取 localThumbnailPath ?: thumbnailUrl。
-    val entryPosterVisible = (!entrySettled || !entryFrameReady) &&
-        playError == null && resolveError == null
-    val entryPosterLoading = entrySettled && !entryFrameReady
+    val entryPosterVisible = !entryFrameReady && playError == null && resolveError == null
+    val entryPosterLoading = !entryFrameReady
 
     PlayerContent(
         player = player,
@@ -1069,7 +1097,6 @@ fun PlayerScreen(
         showSwitchLoading = showSwitchLoading,
         switchBlackout = switchBlackout,
         switchLoadingText = switchLoadingText,
-        videoSurfaceEnabled = entrySettled,
         entryPosterVisible = entryPosterVisible,
         entryPosterLoading = entryPosterLoading,
         durationMs = durationMs,
@@ -1078,6 +1105,7 @@ fun PlayerScreen(
         screenWidthPx = screenWidthPx,
         screenHeightDp = screenHeightDp,
         backProgress = { backProgress },
+        slideFraction = slideFraction,
         coverAnim = { coverAnim.value },
         coverShiftPx = coverShiftPx,
         pageShape = pageShape,

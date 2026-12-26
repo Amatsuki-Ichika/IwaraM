@@ -22,7 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import io.github.amatsukiichika.iwaram.ui.components.PressTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +46,8 @@ import io.github.amatsukiichika.iwaram.data.postKeys
 import io.github.amatsukiichika.iwaram.data.videoKeys
 import io.github.amatsukiichika.iwaram.ui.components.PillSegment
 import io.github.amatsukiichika.iwaram.i18n.tr
-import io.github.amatsukiichika.iwaram.ui.components.horizontalSlideSpec
+import io.github.amatsukiichika.iwaram.ui.components.PageSurface
+import io.github.amatsukiichika.iwaram.ui.components.pageSwitchSpec
 import io.github.amatsukiichika.iwaram.ui.components.PillSelector
 import io.github.amatsukiichika.iwaram.ui.components.SearchPhase
 import io.github.amatsukiichika.iwaram.ui.components.TagSuggestionRow
@@ -62,7 +63,7 @@ fun IwaraExploreScreen(
     /** 悬浮玻璃底栏高度 → 各网格底部 contentPadding（内容穿到栏后）。 */
     bottomPadding: Dp = 0.dp,
     /**
-     * 顶栏占位高度：由 MainActivity 的静态材质条实测后下发（内容体见本文件底部的 [IwaraTopBar]）。
+     * 顶栏占位高度：由 MainActivity 的静态材质条实测后下发（内容体见 MainTopBar.kt 的 [MainTopBar]）。
      *
      * 悬浮顶栏（分段栏 + 搜索/tag 块）已移到主 tab 的 `AnimatedContent` 之外：材质盒满宽，
      * 若仍随 tab 横滑，切页时它的左/右边界会扫入屏幕内，表现为顶栏边缘一条竖线划入。
@@ -135,9 +136,12 @@ fun IwaraExploreScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds(),
-            transitionSpec = horizontalSlideSpec { target, initial -> if (target.index >= initial.index) 1 else -1 },
+            transitionSpec = pageSwitchSpec(
+                androidx.compose.ui.platform.LocalDensity.current
+            ) { target, initial -> if (target.index >= initial.index) 1 else -1 },
             label = "exploreContent"
         ) { t ->
+            PageSurface() {
             // 分段内容各自进 SaveableStateProvider：切走的那个分段保留滚动位置/列表状态，
             //   切回来时恢复（而不是从顶部重来）。搜索档的 key 带上 query —— 两次搜索同时在
             //   转场里组合（新旧各一份）时，key 不能相同，否则旧的那份会在退场时覆盖新档状态。
@@ -152,192 +156,18 @@ fun IwaraExploreScreen(
                     else -> PostsList(cvm, actions, bottomPadding, topPadding = topPadding)
                 }
             }
+            }
         }
         }   // Box(内容区)
 
         // 本页不再自己绘制顶栏：材质与内容都由 MainActivity 那条静态材质条绘制
-        //   （内容体见本文件底部的 [IwaraTopBar]），本页只留内容区（网格），
+        //   （内容体见 MainTopBar.kt 的 [MainTopBar]），本页只留内容区（网格），
         //   顶部占位高度由 `topPadding` 下发。
-    }
-}
-
-/**
- * Iwara 页的悬浮顶栏内容：由 MainActivity 的静态材质条在主 tab 的 `AnimatedContent` 之外绘制。
- *
- * 材质盒满宽，若仍留在页面内随 tab 横滑，切页时它的左/右边界会扫入屏幕内（表现为顶栏边缘一条竖线）；
- * 移出后材质不横滑，且仍只绘制一次，页面内其余网格照旧随 tab 横滑。
- *
- * 本函数自带全部状态订阅（与 [IwaraExploreScreen] 各收一份，互不干扰）。
- */
-@Composable
-fun IwaraTopBar(cvm: IwaraClientViewModel) {
-    val segment = cvm.videoSegment
-    val searchMode = cvm.searchExpanded
-    val searchText = cvm.searchInput
-    val searchPhase = cvm.searchPhase
-    val searchQuery by cvm.searchQuery.collectAsStateWithLifecycle()
-    val tagSuggestions by cvm.tagSuggestions.collectAsStateWithLifecycle()
-    val activeTags by cvm.searchTags.collectAsStateWithLifecycle()
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    // 失焦 / 关键盘时把"没提交过的输入"提交掉再收敛：空输入不提交（不闪空态），
-    //   已提交过的 query（如键盘搜索键刚提交）也不重复请求。
-    //   判断读 VM 的实时值而不是组合期捕获的 searchPhase/searchQuery：去焦点可能发生在
-    //   "提交 + 状态写入"之间的同一事件里，捕获值会晚一帧，导致同一 query 被提交两次。
-    fun commitIfEditing() {
-        if (shouldCommitOnDefocus(cvm.searchPhase, cvm.searchInput, cvm.searchQuery.value)) {
-            cvm.search(cvm.searchInput)
-        }
-    }
-
-    Column(Modifier.fillMaxWidth()) {
-        // 内容分段：管理器 ModeSelector 同款滑块，四段（订阅最左）均分撑满宽度
-        SegmentSelector(current = segment, onSelect = {
-            cvm.selectVideoSegment(it)
-            cvm.collapseSearch()
-        })
-
-        // 订阅分段保持原订阅页形态：无搜索/排序/分级（订阅流固定最新排序）。
-        // 订阅段与其它三段切换时内容高度会跳变，故行显隐加过渡动画
-        // （与下方 tag 联想行同款规格：expand/shrink + fade）。
-        AnimatedVisibility(
-            visible = segment != Segment.SUBSCRIBED,
-            enter = fadeIn(tween(220)) + expandVertically(tween(240)),
-            exit = fadeOut(tween(180)) + shrinkVertically(tween(200))
-        ) {
-            Column {
-                // 搜索二级展开靠左 / 排序分级靠右（搜索展开时隐藏，输入框独占全宽不挤压文字）
-                val sort by cvm.videoSort.collectAsStateWithLifecycle()
-                val rating by cvm.rating.collectAsStateWithLifecycle()
-                // 设置里开启「默认 R18」时隐藏分级筛选（此时已强制只看 R18）。
-                val defaultR18 by cvm.defaultR18.collectAsStateWithLifecycle()
-                Row(
-                    // 行高钉死：chip 的显隐不改变行高（否则下方内容会上移几像素）。
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // 搜索行压在 tag 行之上：新增的 tag chip 从上方落下，
-                        //   压在它下面才会表现为从搜索栏底下钻出来。
-                        .zIndex(1f)
-                        .heightIn(min = SEARCH_ROW_HEIGHT)
-                        // `vertical` 内边距 2dp（配 SEARCH_ROW_HEIGHT）：搜索槽仍是 48dp，
-                        //   只把"搜索槽底边 → 材质底边"的空白收掉一半。
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CompactSearchSlot(
-                        open = searchMode,
-                        query = searchText,
-                        onQueryChange = { cvm.updateSearchInput(it) },
-                        placeholder = tr("搜索视频 / #tag…", "Search videos / #tag…"),
-                        onOpen = { cvm.expandSearch() },
-                        onClose = {
-                            cvm.collapseSearch()
-                            cvm.clearSearch("搜索框✕")
-                        },
-                        onSearch = {
-                            // 提交是显式动作：先提交（决定结果），再收键盘、去焦点。
-                            //   失焦回调此时看到的 query 已相等，不会重复请求。
-                            if (searchText.isNotBlank()) cvm.search(searchText)
-                            focusManager.clearFocus()
-                            keyboard?.hide()
-                            cvm.submitSearch()
-                        },
-                        onFocused = { cvm.onSearchFocused() },
-                        onLostFocus = {
-                            commitIfEditing()
-                            cvm.defocusSearch()
-                        },
-                        onImeClosed = {
-                            commitIfEditing()
-                            focusManager.clearFocus()
-                            cvm.defocusSearch()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!searchMode) {
-                        SelectorChip(sort, VIDEO_SORTS, cvm::setVideoSort)
-                        if (segment != Segment.POSTS && !defaultR18) {
-                            SelectorChip(rating, RATING_OPTIONS, cvm::setRating)
-                        }
-                    }
-                }
-
-                // 结果态自解释：键盘收起后仍能看出「现在看的是搜索结果」，点 ✕ 清词回信息流。
-                //   只清搜索、保持展开（ExpandedIdle），不收回小球。
-                if (searchQuery.isNotBlank() && activeTags.isEmpty()) {
-                    SearchResultChip(
-                        label = tr("搜索结果：", "Results for: ") + searchQuery,
-                        onClear = {
-                            cvm.clearSearch("结果chip")
-                            cvm.updateSearchInput("")
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp).zIndex(1f)
-                    )
-                }
-
-                // tag 联想（网页版同款）：展开输入时防抖拉取，点选即按 tag 过滤（`/videos?tags=`，全都含）。
-                // 出现/收起带本地同款过渡，不再让下方内容跳动。
-                val suggestable = searchPhase == SearchPhase.EDITING && searchText.isNotBlank() &&
-                    !searchText.startsWith("#") && !searchText.startsWith("@")
-                // 防抖 effect 常驻组合位（不放进 if(suggestable) 条件块）：条件块写法会在条件翻转时
-                // 销毁重建 effect，350ms 内的联想请求被中断而丢失；
-                // 改由 suggestable 在 effect 体内先行短路。
-                LaunchedEffect(searchText, suggestable) {
-                    if (!suggestable) return@LaunchedEffect
-                    delay(350)
-                    cvm.searchTagSuggestions(searchText)
-                }
-                // 联想行用公用组件（筛选面板共用同一份），点选即追加一个 tag（再点同一个取消），
-                //   并清空输入框；筛选状态由下方 TagFilterRow 表达。
-                val suggestionIds = remember(tagSuggestions) {
-                    tagSuggestions.mapNotNull { it.id }.filter { it.isNotBlank() }
-                }
-                TagSuggestionRow(
-                    suggestions = if (suggestable) suggestionIds else emptyList(),
-                    onPick = { id ->
-                        cvm.searchByTag(id)
-                        cvm.updateSearchInput("")
-                        // 结果已按 tag 刷新：收键盘让结果露出来（仍保持展开）。
-                        focusManager.clearFocus()
-                        keyboard?.hide()
-                        cvm.onSearchTagPick()
-                    },
-                    // 联想行同样压在 tag 行之上（同上）。
-                    modifier = Modifier.padding(horizontal = 12.dp).zIndex(1f)
-                )
-
-                // 过滤生效时显示可点击清除的标签
-                // 用公用 TagFilterRow（本地页共用同一份）：每枚 chip 自己管进场，
-                //   避免把整个列表当动画 key（否则点第二枚时第一枚会先缩回去）。
-                // 移除 tag 后不回填输入框。
-                TagFilterRow(
-                    tags = activeTags,
-                    onRemove = {
-                        cvm.removeSearchTag(it)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
-        }
     }
 }
 
 /** 探索页内容身份：index 决定滑动方向（搜索/筛选结果固定 = -1，其余 = [Segment] 序号），query 仅搜索档有意义。 */
 private data class ExploreTab(val index: Int, val query: String?)
-
-/** 视频/图片/帖子 三段选择器：PillSelector 滑块，三格均分撑满宽度。 */
-@Composable
-private fun SegmentSelector(current: Segment, onSelect: (Segment) -> Unit) {
-    PillSelector(
-        segments = Segment.entries.map { PillSegment(it, it.label) },
-        selected = current,
-        onSelect = onSelect,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        cornerRadius = 16.dp,
-        evenWeight = true
-    )
-}
 
 @Composable
 fun VideosGrid(
@@ -381,7 +211,6 @@ fun VideosGrid(
         },
         emptyHint = if (subscribedOnly) tr("还没有订阅内容", "No subscriptions yet") else tr("暂无视频", "No videos yet"),
         globalFilter = ::videoKeys,
-        entranceKey = if (subscribedOnly) "subscribed" else "videos",
         bottomPadding = bottomPadding,
         topPadding = topPadding,
         itemKey = { it.id.orEmpty().ifEmpty { it.hashCode().toString() } },
@@ -448,7 +277,6 @@ private fun SearchResultsGrid(
         onRetry = { cvm.retrySearch() },
         emptyHint = tr("没有找到相关视频", "No matching videos"),
         globalFilter = ::videoKeys,
-        entranceKey = "search",
         emptyExtra = ratingHint,
         bottomPadding = bottomPadding,
         topPadding = topPadding,
@@ -484,12 +312,13 @@ fun ImagesGrid(cvm: IwaraClientViewModel, actions: IwaraNavActions, bottomPaddin
         error = state.error,
         onLoadMore = { cvm.loadMoreImages() },
         onRetry = { cvm.loadMoreImages(force = true) },
-        columns = GridCells.Adaptive(120.dp),
+        // 与骨架一致：固定三列（不再按 120dp 自适应；360dp 宽的手机原本只排两列）。
+        columns = GridCells.Fixed(3),
         emptyHint = tr("暂无图片", "No images yet"),
         globalFilter = ::imageKeys,
-        entranceKey = "images",
         bottomPadding = bottomPadding,
         topPadding = topPadding,
+        skeletonKind = FeedSkeletonKind.IMAGE,
         itemKey = { it.id.orEmpty().ifEmpty { it.hashCode().toString() } },
     ) { image ->
         ImageCardOnline(
@@ -527,9 +356,9 @@ fun PostsList(cvm: IwaraClientViewModel, actions: IwaraNavActions, bottomPadding
         columns = GridCells.Fixed(1),
         emptyHint = tr("暂无帖子", "No posts yet"),
         globalFilter = ::postKeys,
-        entranceKey = "posts",
         bottomPadding = bottomPadding,
         topPadding = topPadding,
+        skeletonKind = FeedSkeletonKind.POST,
         itemKey = { it.id.orEmpty().ifEmpty { it.hashCode().toString() } },
     ) { post ->
         PostCard(
