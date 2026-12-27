@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+This release fixes English-language label clipping and wrapping across the top bar, playback settings, pop-up menus and the author header.
+
 ### Fixed
 
 - English layouts no longer clip or crush labels: the top-bar pill labels shrink slightly to fit their slot and stay clear of the pill edges, segmented settings shrink labels such as Landscape instead of showing an ellipsis, the playback settings keep the landscape margin hint as a subtitle and give the super-resolution model value more room, pop-up menus widen for long option names such as Anime4K Restore S + Upscale S (clamped to the screen width), and the author header keeps the Profile button on the name row so the Following / Followers / Videos counts no longer wrap one character per line.
@@ -563,7 +567,8 @@ First public release.
   frosted-glass treatment for the bars.
 - **Crash log capture** — uncaught exceptions are written to a file for troubleshooting.
 
-[Unreleased]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/Amatsuki-Ichika/IwaraM/compare/v0.2.2...v0.2.3
