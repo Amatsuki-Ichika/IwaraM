@@ -4,6 +4,12 @@ Short, user-facing update notes for the GitHub Releases page, grouped as Added /
 
 ## [Unreleased]
 
+## [0.3.1]
+
+### Fixed
+
+- English labels no longer clip or wrap awkwardly: top-bar tabs, segmented settings such as Landscape, super-resolution menus with long model names, playback setting values and the author page counts now fit their text.
+
 ## [0.3.0]
 
 ### Added
