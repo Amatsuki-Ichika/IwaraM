@@ -12,8 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** 单个分段：[key] 是唯一标识（Int 下标 / 枚举均可），[label] 仅作默认文本内容。 */
 data class PillSegment<T>(val key: T, val label: String)
@@ -78,12 +80,20 @@ fun <T> PillSelector(
             animationSpec = tween(180),
             label = "pillSegmentColor"
         )
-        Text(
-            seg.label,
-            style = MaterialTheme.typography.labelLarge,
-            color = color,
+        val style = MaterialTheme.typography.labelLarge
+        // 英文标签更长（如 Landscape / Subscribed）：放不下时逐级缩小字号而不是截成省略号。
+        // style 不含颜色（颜色走 ColorProducer），选中色淡入不会触发 autoSize 重新量字。
+        BasicText(
+            text = seg.label,
+            style = style,
+            color = { color },
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(
+                minFontSize = 10.sp,
+                maxFontSize = style.fontSize,
+                stepSize = 0.5.sp
+            )
         )
     }
 ) {

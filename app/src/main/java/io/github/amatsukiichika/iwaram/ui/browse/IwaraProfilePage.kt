@@ -425,20 +425,50 @@ fun ProfileOverlay(
                 AccountAvatar(followAccount, 64)
                 Spacer(Modifier.size(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        display,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    handle?.let { h ->
-                        Text(
-                            "@$h",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    // 名称 / handle 与「主页 ↗」同一行：计数行因此占满整列宽度（英文 Following /
+                    // Followers / Videos 更长，右侧再占一块会把「Videos 2」挤成一字一行）。
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                display,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            handle?.let { h ->
+                                Text(
+                                    "@$h",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        // 「主页 ↗」浏览器入口放在**作者页**头部右侧。
+                        // 有 handle/username 才显示；本地作者（只有 localAuthorKey）没有个人页链接，不显示。
+                        handle?.let { h ->
+                            Spacer(Modifier.size(8.dp))
+                            PressSurface(
+                                onClick = { openInBrowser(browserContext, "https://www.iwara.tv/profile/$h") },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                contentColor = MaterialTheme.colorScheme.primary
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(tr("主页", "Profile"), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                     // 关注 / 粉丝 / 视频 三个计数就在这里。
                     //   拿不到数字 → 显示「—」占位，且**不可点、不给反馈**。
@@ -451,30 +481,6 @@ fun ProfileOverlay(
                         onOpenFollowing = { uid?.let { actions.openRelations(it, RelationKind.FOLLOWING) } },
                         onOpenFollowers = { uid?.let { actions.openRelations(it, RelationKind.FOLLOWERS) } }
                     )
-                }
-                // 「主页 ↗」浏览器入口放在**作者页**头部右侧。
-                // 有 handle/username 才显示；本地作者（只有 localAuthorKey）没有个人页链接，不显示。
-                handle?.let { h ->
-                    Spacer(Modifier.size(8.dp))
-                    PressSurface(
-                        onClick = { openInBrowser(browserContext, "https://www.iwara.tv/profile/$h") },
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
-                        contentColor = MaterialTheme.colorScheme.primary
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(tr("主页", "Profile"), style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
                 }
             }
 

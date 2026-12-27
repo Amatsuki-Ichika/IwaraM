@@ -3,6 +3,7 @@ package io.github.amatsukiichika.iwaram.ui.components
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -201,5 +202,19 @@ class AnchorMenuGeometryTest {
         val placed = AnchorMenuGeometry.popupOffset(chip, window, popup, margin, shadowPad)
         assertEquals("阴影余量贴住窗口顶边", 0, placed.y)
         assertTrue(placed.y + popup.height <= window.height)
+    }
+
+    @Test
+    fun `菜单最大宽度取上限且不超过屏宽减两侧占位`() {
+        // 常规 411dp 屏：300dp 上限放得下。
+        assertEquals(300.dp, AnchorMenuGeometry.menuMaxWidth(300.dp, 411.dp, 150.dp))
+        // 320dp 窄屏：屏宽 − 2×16dp 阴影余量 = 288dp，卡片连同阴影都要留在窗口内。
+        assertEquals(288.dp, AnchorMenuGeometry.menuMaxWidth(300.dp, 320.dp, 150.dp))
+        // 300dp 窄屏。
+        assertEquals(268.dp, AnchorMenuGeometry.menuMaxWidth(300.dp, 300.dp, 150.dp))
+        // 调用方给的上限更小时优先用调用方上限。
+        assertEquals(200.dp, AnchorMenuGeometry.menuMaxWidth(200.dp, 411.dp, 150.dp))
+        // 极小屏宽也不会低于最小宽度。
+        assertEquals(150.dp, AnchorMenuGeometry.menuMaxWidth(300.dp, 100.dp, 150.dp))
     }
 }

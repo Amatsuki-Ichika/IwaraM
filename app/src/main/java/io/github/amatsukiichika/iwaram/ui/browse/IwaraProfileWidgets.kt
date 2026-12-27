@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -233,18 +235,22 @@ internal fun ExpandableBio(text: String) {
  * - **有数字**的关注 / 粉丝 → 可点，进关系列表二级页；数字那项高亮成主色（暗示可点）。
  * - **拿不到数字**（离线 / 未登录 / 接口没给）→ 显示 `—`，且**不是可点组件**（点了没有任何反馈）。
  * - 「视频」数只作信息展示，不可点（当前页就是视频列表）。
+ *
+ * 用 [FlowRow]：英文标签更长，一行放不下时整项换到下一行，而不是把「Videos 2」压成一字一行。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CountRow(
     counts: IwaraRelationCounts,
     onOpenFollowing: () -> Unit,
     onOpenFollowers: () -> Unit
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
         CountItem(tr("关注", "Following"), counts.follows, onOpenFollowing)
-        Spacer(Modifier.size(14.dp))
         CountItem(tr("粉丝", "Followers"), counts.followers, onOpenFollowers)
-        Spacer(Modifier.size(14.dp))
         CountItem(tr("视频", "Videos"), counts.videos, null)
     }
 }
@@ -261,6 +267,9 @@ internal fun CountItem(label: String, value: Int?, onClick: (() -> Unit)?) {
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .then(if (clickable) Modifier.pressClickable { onClick?.invoke() } else Modifier)
             .padding(vertical = 2.dp)

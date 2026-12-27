@@ -1,6 +1,7 @@
 package io.github.amatsukiichika.iwaram.ui.components
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -9,6 +10,9 @@ import kotlin.math.max
 
 /** 菜单离窗口边缘的最小距离。 */
 internal val anchorMenuMargin = 8.dp
+
+/** 菜单卡片四周的阴影余量：Popup 的实际占位比卡片每侧多这么多，宽度/落位都要算进去。 */
+internal val anchorMenuShadowPad = 16.dp
 
 /** 菜单高度下限：锚点在首帧布局之前还没量出位置，先给一个能看的兜底。 */
 internal val anchorMenuMinHeight = 96.dp
@@ -30,6 +34,13 @@ internal val anchorMenuMinHeight = 96.dp
  * ③ 右缘尽量对齐锚点右缘；对齐后会顶到窗口右边距时收进边距。
  */
 internal object AnchorMenuGeometry {
+
+    /**
+     * 菜单本体的最大宽度（dp）：取调用方上限与「屏宽 − 两侧实际占位」的较小值，且不低于 [minWidth]。
+     * 两侧实际占位取边距与阴影余量的较大者，保证卡片连同阴影都留在窗口内。
+     */
+    fun menuMaxWidth(maxWidth: Dp, screenWidth: Dp, minWidth: Dp): Dp =
+        maxOf(minWidth, minOf(maxWidth, screenWidth - maxOf(anchorMenuMargin, anchorMenuShadowPad) * 2))
 
     /** 锚点上方可用高度：锚点底边到窗口顶边，减掉边距。 */
     fun spaceAbove(anchor: IntRect, margin: Int): Int =

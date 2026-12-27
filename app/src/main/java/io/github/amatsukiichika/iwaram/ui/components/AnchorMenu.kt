@@ -71,8 +71,10 @@ import kotlinx.coroutines.flow.first
 
 private val MENU_SHAPE_RADIUS = 16.dp
 private val MENU_MIN_WIDTH = 150.dp
-private val MENU_MAX_WIDTH = 260.dp
-private val MENU_SHADOW_PAD = 16.dp
+// 300dp：放得下英文超分模型名（"Anime4K Restore S + Upscale S"）这种一行长选项；
+// 实际宽度还会被 AnchorMenu 夹到「屏宽 − 两侧边距」，窄屏不会越界。
+private val MENU_MAX_WIDTH = 300.dp
+private val MENU_SHADOW_PAD = anchorMenuShadowPad
 private const val MENU_PADDING_DP = 5
 
 /** 弹出层内的锚点/菜单矩形，单位 dp；两者都以 Popup 内容左上角为原点。 */
@@ -181,6 +183,8 @@ fun AnchorMenu(
     }
     val insetYPx = with(density) { visualInsetY.roundToPx() }
     val insetXPx = with(density) { visualInsetX.roundToPx() }
+    // 菜单本体最宽 = min(调用方上限, 屏宽 − 两侧实际占位)，长英文选项不会宽过屏幕（含阴影）。
+    val effectiveMaxWidth = AnchorMenuGeometry.menuMaxWidth(maxWidth, config.screenWidthDp.dp, minWidth)
     // 触摸区比可见外观大时，菜单和形变都以可见外观为准：卡片边缘贴着图标/chip 的可见边，
     // 收起也不会缩进触摸区那一圈看不见的余量。
     val visualAnchor = if (anchor.width > insetXPx * 2 && anchor.height > insetYPx * 2) {
@@ -361,7 +365,7 @@ fun AnchorMenu(
                 Box(Modifier.onSizeChanged { contentSize = it }.swallowPointerInput()) {
                     MenuSurface(
                         modifier = Modifier
-                            .widthIn(min = minWidth, max = maxWidth)
+                            .widthIn(min = minWidth, max = effectiveMaxWidth)
                             .heightIn(max = maxHeight)
                             .then(modifier),
                         content = content

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- English layouts no longer clip or crush labels: the top-bar pill labels shrink slightly to fit their slot and stay clear of the pill edges, segmented settings shrink labels such as Landscape instead of showing an ellipsis, the playback settings keep the landscape margin hint as a subtitle and give the super-resolution model value more room, pop-up menus widen for long option names such as Anime4K Restore S + Upscale S (clamped to the screen width), and the author header keeps the Profile button on the name row so the Following / Followers / Videos counts no longer wrap one character per line.
+
 ## [0.3.0] - 2026-12-26
 
 This release is a motion and polish pass: a redesigned four-step first-run guide with a shared sign-in card, one unified motion language for menus, pills, text, pages and dialogs, skeleton loading and the reworked local library, plus a broad sweep of player, paging and overlay fixes.
