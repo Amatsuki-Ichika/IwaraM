@@ -61,6 +61,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
@@ -311,6 +313,28 @@ internal fun MainTopBar(
 
 private val PillMorphEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
+/** 顶栏药丸标签左右最小留白：文字不能贴到药丸圆角边上。 */
+private val PILL_LABEL_SIDE_PADDING = 4.dp
+
+/** 为装下最长标签，整行标签允许缩到基础字号的下限；再长时由药丸边界裁切兜底。 */
+internal const val PILL_LABEL_MIN_SCALE = 0.8f
+
+/**
+ * 顶栏药丸标签的字号缩放系数（纯函数，单测见 MainTopBarPillGeomTest）。
+ * 最长标签 [widestPx] 放得进「格宽 − 两侧留白」时返回 1；放不下按比例缩小，下限 [minScale]。
+ */
+internal fun pillLabelScale(
+    widestPx: Float,
+    slotWidthPx: Float,
+    sidePaddingPx: Float,
+    minScale: Float = PILL_LABEL_MIN_SCALE
+): Float {
+    if (widestPx <= 0f) return 1f
+    val availablePx = slotWidthPx - sidePaddingPx * 2f
+    if (availablePx <= 0f) return minScale
+    return (availablePx / widestPx).coerceIn(minScale, 1f)
+}
+
 /** 一段药丸状态：文案列表（3 或 4）+ 当前选中格。 */
 internal data class PillSpec(val labels: List<String>, val selected: Int)
 
@@ -404,6 +428,38 @@ private fun MorphPillRow(
         val widthPx = constraints.maxWidth.toFloat()
         val gapPx = with(density) { 8.dp.toPx() }
         val slotHeightPx = with(density) { 32.dp.toPx() }
+        // 英文标签（Subscribed / Videos …）比中文长：四个等宽格子里放不下时整行等比例缩小字号，
+        // 保持同一行字号一致、文字两侧有留白；缩到下限仍放不下时由药丸边界裁切兜底。
+        val baseLabelStyle = MaterialTheme.typography.labelLarge
+        val measurer = rememberTextMeasurer()
+        val labelStyle = remember(baseLabelStyle, oldSpec.labels, newSpec.labels, widthPx, gapPx, density) {
+            val sidePaddingPx = with(density) { PILL_LABEL_SIDE_PADDING.toPx() }
+            fun fitScale(labels: List<String>): Float {
+                if (labels.isEmpty()) return 1f
+                val widestPx = labels.maxOf { label ->
+                    measurer.measure(
+                        text = AnnotatedString(label),
+                        style = baseLabelStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        density = density
+                    ).size.width.toFloat()
+                }
+                val slotWidthPx = (widthPx - gapPx * (labels.size - 1)) / labels.size
+                return pillLabelScale(widestPx, slotWidthPx, sidePaddingPx)
+            }
+            // 3 ↔ 4 变形期间旧文案仍要挤在过渡中的格子里淡出：取新旧两套标签里更小的缩放，
+            // 整个过渡都不贴边（变形结束后当前状态收敛，字号回到新布局自己的值）。
+            val scale = minOf(fitScale(oldSpec.labels), fitScale(newSpec.labels))
+            if (scale >= 1f) {
+                baseLabelStyle
+            } else {
+                baseLabelStyle.copy(
+                    fontSize = baseLabelStyle.fontSize * scale,
+                    lineHeight = baseLabelStyle.lineHeight * scale
+                )
+            }
+        }
         val selectedNewIndex = newSpec.selected.coerceIn(0, (newSpec.labels.size - 1).coerceAtLeast(0))
         // 目标格几何（px；共享拖选模块吃 px，指示器状态吃 dp，按 density 换算）。
         val specBoxesPx: List<PillBox> = newSpec.labels.indices.map { i ->
@@ -514,7 +570,7 @@ private fun MorphPillRow(
                         text = label,
                         direction = sgn,
                         modifier = Modifier.fillMaxSize(),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = labelStyle,
                         color = if (lit) {
                             MaterialTheme.colorScheme.primary
                         } else {

@@ -51,4 +51,28 @@ class MainTopBarPillGeomTest {
         assertEquals(0f, g.width, 0f)
         assertEquals(0f, g.alpha, 0f)
     }
+
+    @Test
+    fun `label that fits the slot keeps full size`() {
+        // 3 格时 Videos / Authors / Tags 在格内有大量余量，不缩放。
+        assertEquals(1f, pillLabelScale(widestPx = 150f, slotWidthPx = 220f, sidePaddingPx = 10f), 0f)
+    }
+
+    @Test
+    fun `english label wider than its slot shrinks to fit the padded width`() {
+        // 360dp 宽屏上四等分后 Subscribed 略宽于「格宽 − 两侧 4dp 留白」。
+        val scale = pillLabelScale(widestPx = 192f, slotWidthPx = 199f, sidePaddingPx = 10f)
+        assertEquals(179f / 192f, scale, 0.0001f)
+    }
+
+    @Test
+    fun `scale never drops below the minimum`() {
+        assertEquals(PILL_LABEL_MIN_SCALE, pillLabelScale(widestPx = 400f, slotWidthPx = 100f, sidePaddingPx = 10f), 0f)
+        assertEquals(PILL_LABEL_MIN_SCALE, pillLabelScale(widestPx = 100f, slotWidthPx = 10f, sidePaddingPx = 10f), 0f)
+    }
+
+    @Test
+    fun `missing measurement keeps full size`() {
+        assertEquals(1f, pillLabelScale(widestPx = 0f, slotWidthPx = 100f, sidePaddingPx = 10f), 0f)
+    }
 }

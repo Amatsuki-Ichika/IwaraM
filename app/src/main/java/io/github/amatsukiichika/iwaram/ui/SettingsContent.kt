@@ -294,7 +294,8 @@ internal fun PlaybackContent(
         // 全屏（横屏）控制条左右内缩：适配圆角屏 / 挖孔屏 / 不同系统手势边距。
         val sideInsetDp by vm.playerSideInsetFlow.collectAsStateWithLifecycle()
         BarTuningCard(
-            title = tr("横屏控制条边距（竖屏固定 16dp）", "Landscape control margins (portrait fixed at 16dp)"),
+            title = tr("横屏控制条边距", "Landscape control margins"),
+            subtitle = tr("竖屏固定 16dp", "Portrait fixed at 16dp"),
             value = sideInsetDp / PLAYER_SIDE_INSET_MAX_DP,
             onValueChange = { vm.setPlayerSideInset(it * PLAYER_SIDE_INSET_MAX_DP) },
             display = { "${(it * PLAYER_SIDE_INSET_MAX_DP).roundToInt()} dp" }
@@ -337,7 +338,8 @@ private fun SuperResContent(
     )
     // 方案名本身就是选项（Anime4K 修复 S / 降噪 · 轻度 …），不再另弹长段适用场景说明。
     SettingsChoice(
-        title = tr("超分方案", "Super resolution model"),
+        // 区块标题已是「超分」：行标题只写「方案 / Model」，把宽度留给模型名。
+        title = tr("超分方案", "Model"),
         options = SuperRes.modelsFor(debugDetails).map { SuperRes.label(it) to it },
         selected = srModel,
         onSelect = vm::setSrModel
@@ -435,9 +437,10 @@ private fun BarTuningCard(
     title: String,
     value: Float,
     onValueChange: (Float) -> Unit,
+    subtitle: String? = null,
     display: (Float) -> String = { "${(it * 100).roundToInt()}%" }
 ) {
-    AppEntryCard(title = title) {
+    AppEntryCard(title = title, subtitle = subtitle) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AppSlider(
                 value = value,
@@ -521,14 +524,15 @@ private fun <T> SettingsDropdown(
     val currentLabel = options.firstOrNull { it.second == selected }?.first ?: selected.toString()
     val triggerBody: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // 值最多 120dp，把宽度留给标题：窄屏英文长标题宁可换行，也不被挤成一词一行。
+            // 值最宽 160dp：短标题（如「Model」「超分方案」）下放得下 "Denoise · Balanced" 这类完整模型名；
+            // 标题列仍随 weight 自适应，不会把标题挤成一词一行。
             Text(
                 currentLabel,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 120.dp)
+                modifier = Modifier.widthIn(max = 160.dp)
             )
             Spacer(Modifier.size(4.dp))
             Icon(
