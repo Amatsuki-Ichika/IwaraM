@@ -25,19 +25,9 @@
   <a href="https://github.com/Amatsuki-Ichika/IwaraM/releases/latest"><img alt="Checksum | .sha256" src="https://img.shields.io/badge/Checksum-.sha256-8A63D2?style=for-the-badge&amp;labelColor=372463"></a>
 </p>
 
-<div align="center">
-
-<img src="docs/assets/screenshots/library-zh.png" width="240" alt="本地库界面">
-<img src="docs/assets/screenshots/settings-zh.png" width="240" alt="设置界面">
-<img src="docs/assets/screenshots/onboarding-zh.png" width="240" alt="首次引导界面">
-
-</div>
-
-<div align="center">
-
-[本地库](docs/assets/screenshots/library-zh.png) · [设置](docs/assets/screenshots/settings-zh.png) · [首次引导](docs/assets/screenshots/onboarding-zh.png)
-
-</div>
+<p align="center">
+  <img src="docs/assets/promo-zh.png" alt="IwaraM 宣传图：三台手机分别展示本地库、播放器与排序菜单">
+</p>
 
 > **与 iwara.tv 无任何隶属关系。** 本项目是社区独立客户端。站点可能包含成人内容，
 > 使用前请阅读 [DISCLAIMER.md](DISCLAIMER.md)。
@@ -58,7 +48,7 @@
 - **双语界面** —— 简体中文与 English，可在「设置 › 通用 › 语言」切换；默认跟随系统语言。
 - **首次引导** —— 首次启动时依次介绍界面语言、本地视频文件夹与 Iwara 登录（后两步可选）；可在「设置 ›
   关于」中重新查看。
-- **Material 3 界面** —— 浅色/深色主题与可选主题色，顶栏/底栏可选磨砂玻璃材质。
+- **主题** —— 浅色/深色主题与可选主题色，顶栏/底栏可选磨砂玻璃材质。
 
 ## 安装
 

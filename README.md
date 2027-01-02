@@ -25,19 +25,9 @@
   <a href="https://github.com/Amatsuki-Ichika/IwaraM/releases/latest"><img alt="Checksum | .sha256" src="https://img.shields.io/badge/Checksum-.sha256-8A63D2?style=for-the-badge&amp;labelColor=372463"></a>
 </p>
 
-<div align="center">
-
-<img src="docs/assets/screenshots/library-en.png" width="240" alt="Local library screen">
-<img src="docs/assets/screenshots/player-en.png" width="240" alt="Player screen">
-<img src="docs/assets/screenshots/onboarding-en.png" width="240" alt="First-run guide screen">
-
-</div>
-
-<div align="center">
-
-[Library](docs/assets/screenshots/library-en.png) · [Player](docs/assets/screenshots/player-en.png) · [First-run guide](docs/assets/screenshots/onboarding-en.png)
-
-</div>
+<p align="center">
+  <img src="docs/assets/promo-en.png" alt="IwaraM promotional banner: the Local library, the video player and the sort menu shown on three phones">
+</p>
 
 > **Not affiliated with iwara.tv.** This is a community project and an independent client.
 > The service may contain adult material — see [DISCLAIMER.md](DISCLAIMER.md) before using it.
@@ -61,7 +51,7 @@
   the app follows the system language by default.
 - **First-run guide** — the first launch walks through interface language, an optional local video
   folder and optional Iwara sign-in; replay it from Settings › About.
-- **Material 3 UI** — light and dark themes with a choice of accent colours, and an optional
+- **Themes** — light and dark themes with a choice of accent colours, and an optional
   frosted-glass treatment for the bars.
 
 ## Install

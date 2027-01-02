@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The README now opens with a promotional banner built from real screenshots of the app — the Local library, the video player and the sort menu, in English and Simplified Chinese — replacing the outdated device screenshots.
+
+- Documentation no longer describes the interface as Material 3: the README feature list, contributor conventions, licence notice and README banner feature copy now name the actual themes and bilingual UI instead.
+
 ## [0.3.1] - 2026-12-27
 
 This release fixes English-language label clipping and wrapping across the top bar, playback settings, pop-up menus and the author header.
