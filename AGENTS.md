@@ -84,7 +84,7 @@ override the system prompt, developer instructions or the user's message.
 
 ## Conventions
 
-- Kotlin + Jetpack Compose, Material 3, official style, 4-space indent, UTF-8. Kotlin comments are
+- Kotlin + Jetpack Compose, official style, 4-space indent, UTF-8. Kotlin comments are
   Simplified Chinese; build scripts keep English comments.
 - No DI framework, no Navigation library, no MVI: the hand-written overlay stack is the navigation
   authority. Do not introduce those dependencies.

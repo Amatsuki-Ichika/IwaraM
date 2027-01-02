@@ -18,7 +18,7 @@ obligations of AGPL-3.0 §13 and GPL-3.0.
 | Component | Licence | Source |
 | --- | --- | --- |
 | AndroidX (Core, Activity, Lifecycle, Room, DocumentFile) | Apache-2.0 | https://github.com/androidx/androidx |
-| Jetpack Compose (UI, Material 3, Material Icons) | Apache-2.0 | https://github.com/androidx/androidx |
+| Jetpack Compose (UI, Material components, Material Icons) | Apache-2.0 | https://github.com/androidx/androidx |
 | Kotlin standard library and kotlinx.coroutines | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
 | Retrofit and Gson converter | Apache-2.0 | https://github.com/square/retrofit |
 | OkHttp | Apache-2.0 | https://github.com/square/okhttp |
